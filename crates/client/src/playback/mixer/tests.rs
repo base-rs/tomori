@@ -640,20 +640,24 @@ fn an_ambient_sound_plays_once_at_the_mixer_s_rate_and_ends() {
         vec![0.0, 100.0, 200.0, 300.0, 400.0, 500.0, 600.0, 700.0, 800.0],
         RATE * 2,
     );
-    mixer.ambient(sound.clone(), [0.0, 0.0, 0.0]);
+    mixer.ambient(sound.clone(), [0.0, 0.0, 0.0], Sounds::default());
     assert_eq!(mixer.playing_ambient(), 1);
     assert_eq!(mix(&mut mixer, 2), [0, 200]);
     assert_eq!(mix(&mut mixer, 4), [400, 600, 0, 0]);
     assert_eq!(mixer.playing_ambient(), 0);
     // Nothing at a rate of nothing.
-    mixer.ambient(Sound::new(vec![1.0; 4], 0), [0.0; 3]);
+    mixer.ambient(Sound::new(vec![1.0; 4], 0), [0.0; 3], Sounds::default());
     assert_eq!(mixer.playing_ambient(), 0);
     // At most three; another replaces the one furthest through.
     for _ in 0..3 {
-        mixer.ambient(Sound::new(vec![10.0; 100], RATE), [0.0; 3]);
+        mixer.ambient(
+            Sound::new(vec![10.0; 100], RATE),
+            [0.0; 3],
+            Sounds::default(),
+        );
         mix(&mut mixer, 1);
     }
-    mixer.ambient(sound, [0.0; 3]);
+    mixer.ambient(sound, [0.0; 3], Sounds::default());
     assert_eq!(mixer.playing_ambient(), 3);
     assert_eq!(mix(&mut mixer, 1), [20]);
 }
@@ -667,7 +671,7 @@ fn an_ambient_sound_never_plays_over_speech() {
         mixer.push(frame(1, sequence, 10_000));
     }
     mix(&mut mixer, 8);
-    mixer.ambient(quiet(), [0.0; 3]);
+    mixer.ambient(quiet(), [0.0; 3], Sounds::default());
     assert_eq!(mixer.playing_ambient(), 0);
     // The agent speaking, unless it is muted here.
     let mut mixer = self::mixer();
@@ -675,10 +679,83 @@ fn an_ambient_sound_never_plays_over_speech() {
         mixer.push(frame(AGENT_SOURCE, sequence, 10));
     }
     mix(&mut mixer, 4);
-    mixer.ambient(quiet(), [0.0; 3]);
+    mixer.ambient(quiet(), [0.0; 3], Sounds::default());
     assert_eq!(mixer.playing_ambient(), 0);
     mixer.set_agent_muted(true);
-    mixer.ambient(quiet(), [0.0; 3]);
+    mixer.ambient(quiet(), [0.0; 3], Sounds::default());
+    assert_eq!(mixer.playing_ambient(), 1);
+}
+
+#[test]
+fn an_environment_may_hear_more_of_its_sounds_at_once_within_the_cap() {
+    let long = || Sound::new(vec![10.0; 100], RATE);
+    // Five at once where it asks for five; a sixth replaces the one furthest through.
+    let mut mixer = mixer();
+    let five = Sounds::new().at_once(5);
+    for _ in 0..5 {
+        mixer.ambient(long(), [0.0; 3], five);
+        mix(&mut mixer, 1);
+    }
+    assert_eq!(mixer.playing_ambient(), 5);
+    mixer.ambient(Sound::new(vec![1_000.0; 100], RATE), [0.0; 3], five);
+    assert_eq!(mixer.playing_ambient(), 5);
+    // Four of the long ones and the new one.
+    assert_eq!(mix(&mut mixer, 1), [1_040]);
+    // Never more than six, however many it asks for.
+    let mut mixer = self::mixer();
+    for _ in 0..10 {
+        mixer.ambient(long(), [0.0; 3], Sounds::new().at_once(100));
+    }
+    assert_eq!(
+        mixer.playing_ambient(),
+        crate::playback::ambience::MOST_SOUNDS
+    );
+    // A budget lowered since, as by the next environment's, keeps no more than it allows.
+    mixer.ambient(long(), [0.0; 3], Sounds::default());
+    assert_eq!(mixer.playing_ambient(), 3);
+}
+
+#[test]
+fn an_environment_s_sounds_through_speech_begin_under_it_ducked() {
+    let mut mixer = mixer();
+    for sequence in 0..75 {
+        mixer.push(frame(1, sequence, 10_000));
+        mix(&mut mixer, 4);
+    }
+    assert_eq!(mixer.ambience_duck_depth(), 12.0);
+    // Dropped by default, begun when the environment asks for them through speech.
+    mixer.ambient(
+        Sound::new(vec![1_000.0; 100], RATE),
+        [0.0; 3],
+        Sounds::default(),
+    );
+    assert_eq!(mixer.playing_ambient(), 0);
+    mixer.ambient(
+        Sound::new(vec![1_000.0; 100], RATE),
+        [0.0; 3],
+        Sounds::new().through_speech(),
+    );
+    assert_eq!(mixer.playing_ambient(), 1);
+    // Heard 12 dB down, beneath the person still speaking.
+    mixer.push(frame(1, 75, 10_000));
+    let ducked = mix(&mut mixer, 4);
+    assert!(
+        ducked
+            .iter()
+            .all(|sample| (*sample - 10_000 - 251).abs() <= 2),
+        "{ducked:?}"
+    );
+    // And under the agent speaking too.
+    let mut mixer = self::mixer();
+    for sequence in 0..4 {
+        mixer.push(frame(AGENT_SOURCE, sequence, 10));
+    }
+    mix(&mut mixer, 4);
+    mixer.ambient(
+        Sound::new(vec![1_000.0; 100], RATE),
+        [0.0; 3],
+        Sounds::new().through_speech(),
+    );
     assert_eq!(mixer.playing_ambient(), 1);
 }
 
@@ -693,7 +770,11 @@ fn an_ambient_sound_is_heard_from_where_it_is() {
         sources: Vec::new(),
         mono: false,
     };
-    mixer.ambient(Sound::new(vec![1_000.0; 960], 48_000), [-2.0, 1.6, 0.0]);
+    mixer.ambient(
+        Sound::new(vec![1_000.0; 960], 48_000),
+        [-2.0, 1.6, 0.0],
+        Sounds::default(),
+    );
     let (left, right) = stereo(&mut mixer, 960);
     assert!(energy(&left) > 2.0 * energy(&right));
 }
@@ -1075,7 +1156,11 @@ fn the_ambience_bus_plays_ambient_sounds_at_the_participant_s_level_gliding_to_i
     assert_eq!(mixer.ambience_gain(), 0.0);
     mixer.set_ambience_gain(0.5);
     // The first mix glides from where it was, and the next is at the level.
-    mixer.ambient(Sound::new(vec![100.0; 100], RATE), [0.0; 3]);
+    mixer.ambient(
+        Sound::new(vec![100.0; 100], RATE),
+        [0.0; 3],
+        Sounds::default(),
+    );
     let glide = mix(&mut mixer, 4);
     assert!(glide[0] < 100 && glide[3] == 50, "{glide:?}");
     assert_eq!(mix(&mut mixer, 2), [50, 50]);
@@ -1096,7 +1181,11 @@ fn the_ambience_ducks_under_anyone_speaking_but_agent_speech_not_heard_here() {
     }
     // A person speaking, over an ambient sound that began before them.
     let mut mixer = mixer();
-    mixer.ambient(Sound::new(vec![1_000.0; 2_000], RATE), [0.0; 3]);
+    mixer.ambient(
+        Sound::new(vec![1_000.0; 2_000], RATE),
+        [0.0; 3],
+        Sounds::default(),
+    );
     speak(&mut mixer, 1);
     assert_eq!(mixer.ambience_duck_depth(), 12.0);
     // Agent speech, live or played again.
@@ -1157,7 +1246,11 @@ fn the_ambience_its_thread_feeds_plays_in_the_mix_beneath_cues() {
 fn a_voice_measured_ducks_agent_speech_and_the_ambience_but_is_never_heard() {
     let mut mixer = mixer();
     // An ambient sound that began before anyone spoke, at 1 000, and the agent speaking at 1 000.
-    mixer.ambient(Sound::new(vec![1_000.0; 2_000], RATE), [0.0; 3]);
+    mixer.ambient(
+        Sound::new(vec![1_000.0; 2_000], RATE),
+        [0.0; 3],
+        Sounds::default(),
+    );
     let mut outputs = Vec::new();
     for sequence in 0..75 {
         mixer.measure(frame(1, sequence, 10_000));

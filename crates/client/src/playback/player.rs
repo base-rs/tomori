@@ -22,7 +22,7 @@ enum Command {
     AgentSkipped(bool),
     StopReplay,
     Play(Earcon, Direction),
-    Ambient(Sound, Position),
+    Ambient(Sound, Position, super::ambience::Sounds),
     Probe,
     /// The ambience's bus, from its thread, which starts with the first ambience.
     AmbienceBus(Box<Bus>),
@@ -240,7 +240,7 @@ impl Player {
                 }
                 Command::StopReplay => mixer.stop_replay(),
                 Command::Play(earcon, direction) => mixer.play(earcon, direction),
-                Command::Ambient(sound, position) => mixer.ambient(sound, position),
+                Command::Ambient(sound, position, sounds) => mixer.ambient(sound, position, sounds),
                 Command::Probe => mixer.play_probe(),
                 Command::AmbienceBus(bus) => mixer.set_ambience_bus(Some(bus)),
                 Command::AmbienceGain(gain) => {
@@ -378,9 +378,12 @@ impl PlayerControl {
         let _ = self.commands.send(Command::Play(earcon, direction));
     }
 
-    /// Play an environment's `sound`, once, from `position` in the scene, unless someone is speaking. See [`Mixer::ambient`].
-    pub fn ambient(&self, sound: Sound, position: Position) {
-        let _ = self.commands.send(Command::Ambient(sound, position));
+    /// Play an environment's `sound`, once, from `position` in the scene, unless someone is speaking and `sounds` does
+    /// not let it begin through speech, with at most as many playing as `sounds` says. See [`Mixer::ambient`].
+    pub fn ambient(&self, sound: Sound, position: Position, sounds: super::ambience::Sounds) {
+        let _ = self
+            .commands
+            .send(Command::Ambient(sound, position, sounds));
     }
 
     /// Play the echo probe, once [`Player::load_probe`] has rendered it, for the echo test to measure what the microphone hears of it.

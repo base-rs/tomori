@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use tomori_protocol::{AGENT_SOURCE, AudioFrame, Gate, REPLAY_SOURCE};
 
+use super::ambience::Sounds;
 use super::ambience::bus::Bus;
 use super::spatial::{self, Ears, Placement, Scene};
 use super::{Bank, Duck, Earcon, JitterBuffer, JitterOptions, Limiter, PlaybackStatistics, Shape};
@@ -18,8 +19,9 @@ const LEVEL_RELEASE: Duration = Duration::from_millis(150);
 const FADE: Duration = Duration::from_millis(10);
 /// The most sound cues that play at once; another replaces the one furthest through.
 const VOICES: usize = 8;
-/// The most ambient sounds that play at once; another replaces the one furthest through.
-const AMBIENT: usize = 3;
+/// The most ambient sounds that play at once, whatever an environment asks for; another replaces the one furthest
+/// through.
+const AMBIENT: usize = super::ambience::MOST_SOUNDS;
 /// The most participants' voices measured at once without being played, for ducking alone; another is dropped until
 /// one runs dry. See [`Mixer::measure`].
 pub const MEASURED: usize = 4;
@@ -337,9 +339,10 @@ impl Mixer {
     }
 
     /// Play `sound` from `position`, in the scene, unless someone can be heard speaking now, the agent or a person, so
-    /// that it never plays over speech. Placed and made quieter with distance as a person's voice is, but without its
-    /// delay or shadow. When [`AMBIENT`] already play, it replaces the one furthest through.
-    pub fn ambient(&mut self, sound: Sound, position: spatial::Position) {
+    /// that it never plays over speech, or unless `sounds` lets it begin [through speech](Sounds::over_speech), ducked
+    /// with the ambience. Placed and made quieter with distance as a person's voice is, but without its delay or
+    /// shadow. When [`Sounds::most`] already play, it replaces the one furthest through.
+    pub fn ambient(&mut self, sound: Sound, position: spatial::Position, sounds: Sounds) {
         let speaking = self.sources.iter().any(|(&id, source)| {
             if is_agent(id) {
                 !self.agent_muted && !self.agent_skipped && source.buffer.is_playing()
@@ -347,30 +350,39 @@ impl Mixer {
                 source.loud
             }
         });
-        if speaking || sound.rate == 0 {
+        if (speaking && !sounds.over_speech()) || sound.rate == 0 {
             return;
         }
-        let slot = self
-            .ambient
-            .iter()
-            .position(Option::is_none)
-            .unwrap_or_else(|| {
-                (0..AMBIENT)
-                    .max_by(|a, b| {
-                        let played = |index: usize| {
-                            self.ambient[index]
-                                .as_ref()
-                                .map_or(0.0, |playing| playing.played)
-                        };
-                        played(*a).total_cmp(&played(*b))
-                    })
-                    .expect("there are slots")
-            });
+        let most = sounds.most().clamp(1, AMBIENT);
+        let slot = if self.playing_ambient() < most {
+            self.ambient
+                .iter()
+                .position(Option::is_none)
+                .expect("fewer play than there are slots")
+        } else {
+            self.furthest_ambient(None).expect("at least one plays")
+        };
         self.ambient[slot] = Some(Ambient {
             sound,
             position,
             played: 0.0,
         });
+        // A budget lowered since, as by another environment's, ends the furthest through beyond it.
+        while self.playing_ambient() > most {
+            let furthest = self
+                .furthest_ambient(Some(slot))
+                .expect("more play than the one begun");
+            self.ambient[furthest] = None;
+        }
+    }
+
+    /// The ambient sound playing furthest through but `except`, if any.
+    fn furthest_ambient(&self, except: Option<usize>) -> Option<usize> {
+        (0..AMBIENT)
+            .filter(|index| Some(*index) != except)
+            .filter_map(|index| Some((index, self.ambient[index].as_ref()?.played)))
+            .max_by(|(_, a), (_, b)| a.total_cmp(b))
+            .map(|(index, _)| index)
     }
 
     /// How many ambient sounds are playing.

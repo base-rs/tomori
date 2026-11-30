@@ -8,7 +8,7 @@
 //!
 //! ```
 //! use std::time::Duration;
-//! use tomori_client::playback::ambience::{Ambience, Bed, Call, Loop, Run, Slot};
+//! use tomori_client::playback::ambience::{Ambience, Bed, Call, Loop, Run, Slot, Sounds};
 //!
 //! let ambience = Ambience::new()
 //!     .with_bed(Bed::new(Slot::missing("wind")).gain(-6.0))
@@ -25,7 +25,9 @@
 //!             .every(Duration::from_secs(120), Duration::from_secs(300))
 //!             .run(Run::weighted(&[15.0, 5.0, 15.0, 25.0, 25.0, 15.0])
 //!                 .gap(Duration::from_millis(1_500), Duration::from_millis(2_500))),
-//!     );
+//!     )
+//!     // Its client side's own sounds, up to four at once, a fifth of a second apart, ducked under speech.
+//!     .with_sounds(Sounds::new().at_once(4).apart(Duration::from_millis(200)).through_speech());
 //! assert_eq!(
 //!     ambience.slots().map(Slot::name).collect::<Vec<_>>(),
 //!     ["wind", "river", "tui-1", "tui-2", "ruru-1"]
@@ -385,13 +387,90 @@ impl Call {
     }
 }
 
+/// The most of an environment's own sounds that play at once, however many [`Sounds::at_once`] asks for.
+pub const MOST_SOUNDS: usize = 6;
+/// The least time between two of an environment's own sounds beginning, however short a gap [`Sounds::apart`] asks
+/// for: at most eight a second.
+pub const LEAST_SOUND_GAP: Duration = Duration::from_millis(125);
+
+/// How many of the sounds an environment's client side makes, its one-shot sounds at places in the scene, are heard:
+/// at most [`Self::at_once`] playing, a new one replacing the one furthest through, at least [`Self::apart`] between
+/// two beginning, the rest dropped rather than played late, and, unless [`Self::through_speech`], none beginning while
+/// anyone can be heard speaking. By default three at once, two seconds apart and never over speech, so that they stay
+/// rare; an environment whose sounds go with what it shows, as a firework's boom with its burst, asks for more, within
+/// [`MOST_SOUNDS`] and [`LEAST_SOUND_GAP`]. See `design/feedback.md`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Sounds {
+    at_once: usize,
+    apart: Duration,
+    through_speech: bool,
+}
+
+impl Default for Sounds {
+    fn default() -> Self {
+        Self {
+            at_once: 3,
+            apart: Duration::from_secs(2),
+            through_speech: false,
+        }
+    }
+}
+
+impl Sounds {
+    /// Today's budget, as an environment that declares none has.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// These sounds, at most `count` playing at once, from 1 to [`MOST_SOUNDS`].
+    pub fn at_once(self, count: usize) -> Self {
+        Self {
+            at_once: count.clamp(1, MOST_SOUNDS),
+            ..self
+        }
+    }
+
+    /// These sounds, each beginning at least `gap` after the last began, and never less than [`LEAST_SOUND_GAP`].
+    pub fn apart(self, gap: Duration) -> Self {
+        Self {
+            apart: gap.max(LEAST_SOUND_GAP),
+            ..self
+        }
+    }
+
+    /// These sounds, beginning while someone is speaking too, ducked under them with the ambience rather than dropped,
+    /// so that a sound is heard as what it goes with is seen.
+    pub fn through_speech(self) -> Self {
+        Self {
+            through_speech: true,
+            ..self
+        }
+    }
+
+    /// The most that play at once.
+    pub fn most(&self) -> usize {
+        self.at_once
+    }
+
+    /// The least time between two beginning.
+    pub fn gap(&self) -> Duration {
+        self.apart
+    }
+
+    /// Whether they begin while someone is speaking.
+    pub fn over_speech(&self) -> bool {
+        self.through_speech
+    }
+}
+
 /// What an environment sounds beneath the conversation: its beds, then its loops, then its calls, which take the
-/// [`VOICES`] in that order. See `design/environments.md`.
+/// [`VOICES`] in that order; and how many of its client side's own sounds are heard. See `design/environments.md`.
 #[derive(Clone, Debug, Default)]
 pub struct Ambience {
     pub beds: Vec<Bed>,
     pub loops: Vec<Loop>,
     pub calls: Vec<Call>,
+    pub sounds: Sounds,
 }
 
 impl Ambience {
@@ -411,6 +490,12 @@ impl Ambience {
 
     pub fn with_call(mut self, call: Call) -> Self {
         self.calls.push(call);
+        self
+    }
+
+    /// This ambience, hearing its client side's own sounds as `sounds` says.
+    pub fn with_sounds(mut self, sounds: Sounds) -> Self {
+        self.sounds = sounds;
         self
     }
 
@@ -444,6 +529,7 @@ impl Ambience {
                     ..call.clone()
                 })
                 .collect(),
+            sounds: self.sounds,
         }
     }
 }

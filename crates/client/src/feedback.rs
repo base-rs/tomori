@@ -16,9 +16,6 @@ pub const REMINDER: Duration = Duration::from_secs(60);
 pub const WARNING: Duration = Duration::from_secs(30);
 /// How far from the limit a recording turns red, and is felt again.
 pub const CRITICAL: Duration = Duration::from_secs(10);
-/// At most one ambient sound in this time, however many an environment makes, so that they stay rare. See
-/// `design/feedback.md`.
-pub const AMBIENT_INTERVAL: Duration = Duration::from_secs(2);
 /// How long each vibration of the hold-to-leave ramp lasts; it is renewed every frame while B is held, so it never outlasts the hold by more than this.
 const RAMP_PULSE: Duration = Duration::from_millis(40);
 
@@ -411,7 +408,11 @@ pub struct Feedback {
     ramping: bool,
     requests: Vec<Waiting>,
     knocks: Vec<String>,
-    ambient: Vec<(crate::playback::Sound, crate::playback::spatial::Position)>,
+    ambient: Vec<(
+        crate::playback::Sound,
+        crate::playback::spatial::Position,
+        crate::playback::ambience::Sounds,
+    )>,
     last_ambient: Option<Instant>,
     /// The ambience of the environment the participant is in, and whether it changed since it was last taken.
     ambience: Option<std::sync::Arc<crate::playback::ambience::Ambience>>,
@@ -542,21 +543,31 @@ impl Feedback {
 
     /// An environment made `sound` at `position`, in the scene, at `now`, such as an animal calling. Ambient sounds are
     /// not part of the vocabulary: they mark nothing, so they are heard only with sounds at full, never on a client that
-    /// plays no cues unless it hears the ambience, and at most once in [`AMBIENT_INTERVAL`]. See `design/feedback.md`.
+    /// plays no cues unless it hears the ambience, and at most once in the gap the environment's ambience's
+    /// [`Sounds`](crate::playback::ambience::Sounds) asks for, two seconds without one. See `design/feedback.md`.
     pub fn ambient(
         &mut self,
         sound: crate::playback::Sound,
         position: crate::playback::spatial::Position,
         now: Instant,
     ) {
+        let sounds = self.sounds();
         let recent = self
             .last_ambient
-            .is_some_and(|last| now.saturating_duration_since(last) < AMBIENT_INTERVAL);
+            .is_some_and(|last| now.saturating_duration_since(last) < sounds.gap());
         if self.ambience_muted || self.settings.sounds != Level::Full || recent {
             return;
         }
         self.last_ambient = Some(now);
-        self.ambient.push((sound, position));
+        self.ambient.push((sound, position, sounds));
+    }
+
+    /// How many of the environment's ambient sounds are heard: as its ambience says, or the default without one.
+    pub fn sounds(&self) -> crate::playback::ambience::Sounds {
+        self.ambience
+            .as_ref()
+            .map(|ambience| ambience.sounds)
+            .unwrap_or_default()
     }
 
     /// The participant is in an environment that sounds `ambience`, already in the space's coordinates, or none. Never
@@ -584,10 +595,17 @@ impl Feedback {
             .then(|| self.ambience.clone().filter(|_| !self.ambience_muted))
     }
 
-    /// The ambient sounds to play, oldest first, and where each is.
+    /// The ambient sounds to play, oldest first, where each is, and how many of the environment's are heard.
     pub fn take_ambient(
         &mut self,
-    ) -> std::vec::Drain<'_, (crate::playback::Sound, crate::playback::spatial::Position)> {
+    ) -> std::vec::Drain<
+        '_,
+        (
+            crate::playback::Sound,
+            crate::playback::spatial::Position,
+            crate::playback::ambience::Sounds,
+        ),
+    > {
         self.ambient.drain(..)
     }
 
@@ -1005,6 +1023,7 @@ mod tests {
 
     #[test]
     fn ambient_sounds_are_heard_only_with_sounds_at_full_and_rarely() {
+        const AMBIENT_INTERVAL: Duration = Duration::from_secs(2);
         let (mut feedback, now) = feedback();
         let sound = || crate::playback::Sound::new(vec![1.0; 4], 48_000);
         feedback.ambient(sound(), [1.0, 0.0, 0.0], now);
@@ -1012,7 +1031,14 @@ mod tests {
         feedback.ambient(sound(), [2.0, 0.0, 0.0], now + AMBIENT_INTERVAL / 2);
         let heard: Vec<_> = feedback
             .take_ambient()
-            .map(|(_, position)| position)
+            .map(|(_, position, sounds)| {
+                // Without an ambience saying otherwise, as today: three at once, never over speech.
+                assert_eq!(sounds, crate::playback::ambience::Sounds::default());
+                assert_eq!(sounds.most(), 3);
+                assert_eq!(sounds.gap(), AMBIENT_INTERVAL);
+                assert!(!sounds.over_speech());
+                position
+            })
             .collect();
         assert_eq!(heard, [[1.0, 0.0, 0.0]]);
         feedback.ambient(sound(), [3.0, 0.0, 0.0], now + AMBIENT_INTERVAL);
@@ -1032,7 +1058,7 @@ mod tests {
         muted.hear_ambience(true);
         muted.ambient(sound(), [4.0, 0.0, 0.0], now);
         assert_eq!(
-            muted.take_ambient().next().map(|(_, at)| at),
+            muted.take_ambient().next().map(|(_, at, _)| at),
             Some([4.0, 0.0, 0.0])
         );
         muted.ambient(sound(), [5.0, 0.0, 0.0], now + AMBIENT_INTERVAL);
@@ -1040,6 +1066,47 @@ mod tests {
         assert_eq!(muted.take_ambient().count(), 0);
         muted.ambient(sound(), [6.0, 0.0, 0.0], now + AMBIENT_INTERVAL * 2);
         assert_eq!(muted.take_ambient().count(), 0);
+    }
+
+    #[test]
+    fn an_environment_s_ambience_may_hear_more_of_its_sounds_within_the_caps() {
+        use crate::playback::ambience::{Ambience, LEAST_SOUND_GAP, MOST_SOUNDS, Sounds};
+        let (mut feedback, now) = feedback();
+        let sound = || crate::playback::Sound::new(vec![1.0; 4], 48_000);
+        // A firework show: up to six at once, a fifth of a second apart, through speech.
+        let sounds = Sounds::new()
+            .at_once(6)
+            .apart(Duration::from_millis(200))
+            .through_speech();
+        feedback.set_ambience(Some(std::sync::Arc::new(
+            Ambience::new().with_sounds(sounds),
+        )));
+        assert_eq!(feedback.sounds(), sounds);
+        // Made every 50 ms for a second, one in four is heard, each with the ambience's budget.
+        for tick in 0..20 {
+            feedback.ambient(sound(), [0.0; 3], now + Duration::from_millis(50) * tick);
+        }
+        let heard: Vec<_> = feedback.take_ambient().map(|(.., sounds)| sounds).collect();
+        assert_eq!(heard, [sounds; 5]);
+        // Never closer than eight a second, nor more than six at once, however much is asked for.
+        let greedy = Sounds::new().at_once(100).apart(Duration::ZERO);
+        assert_eq!(greedy.most(), MOST_SOUNDS);
+        assert_eq!(greedy.gap(), LEAST_SOUND_GAP);
+        assert_eq!(Sounds::new().at_once(0).most(), 1);
+        feedback.set_ambience(Some(std::sync::Arc::new(
+            Ambience::new().with_sounds(greedy),
+        )));
+        let later = now + Duration::from_secs(10);
+        for tick in 0..100 {
+            feedback.ambient(sound(), [0.0; 3], later + Duration::from_millis(10) * tick);
+        }
+        assert_eq!(feedback.take_ambient().count(), 8);
+        // Carried into the space, the budget goes with it.
+        let carried = Ambience::new().with_sounds(sounds).carried(|at| at);
+        assert_eq!(carried.sounds, sounds);
+        // Without an ambience, today's again.
+        feedback.set_ambience(None);
+        assert_eq!(feedback.sounds(), Sounds::default());
     }
 
     #[test]

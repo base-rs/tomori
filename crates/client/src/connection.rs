@@ -1061,8 +1061,8 @@ impl Connection {
                 for (earcon, direction) in self.feedback.take_earcons() {
                     control.play(earcon, direction);
                 }
-                for (sound, position) in self.feedback.take_ambient() {
-                    control.ambient(sound, position);
+                for (sound, position, sounds) in self.feedback.take_ambient() {
+                    control.ambient(sound, position, sounds);
                 }
             }
             None => {

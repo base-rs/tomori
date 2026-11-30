@@ -289,8 +289,8 @@ fn a_watcher_s_feedback_that_hears_the_ambience_plays_it_and_its_client_side_s_s
         participant_step.update(&participant(), &mut theirs, &mut participants, now, FRAME);
         watcher.watch(camera(), &mut conversation, &mut watched, now, FRAME);
         ambience = watched.take_ambience().or(ambience);
-        sounds.extend(watched.take_ambient().map(|(_, position)| position));
-        heard.extend(participants.take_ambient().map(|(_, position)| position));
+        sounds.extend(watched.take_ambient().map(|(_, position, _)| position));
+        heard.extend(participants.take_ambient().map(|(_, position, _)| position));
     }
     // The space's ambience, and its client side's sounds, carried into the space where the participant hears them.
     let ambience = ambience
