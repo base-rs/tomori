@@ -102,16 +102,22 @@ pub fn tone(tone: Tone) -> Rgba {
     }
 }
 
-/// A value as briefly as an axis says it: `3.4k`, `120`, `1.5`, `0.25`; a very large one in scientific notation.
+/// A value as briefly as an axis says it: `120`, `1.5`, `0.25`, and from a thousand up by its magnitude, a thousand,
+/// million, billion or trillion, `2.8k`, `12k`, `150M`, `4.2B`, `1.0T`, one decimal below ten of it and none above, so
+/// that a large value reads as words do rather than in scientific notation.
 pub fn brief(value: f32) -> String {
     let size = value.abs();
-    if size >= 1.0e7 {
-        format!("{value:.1e}")
-    } else if size >= 10_000.0 {
-        format!("{:.0}k", value / 1000.0)
-    } else if size >= 1000.0 {
-        format!("{:.1}k", value / 1000.0)
-    } else if size >= 10.0 || value == value.round() {
+    for (unit, suffix) in [(1.0e12, "T"), (1.0e9, "B"), (1.0e6, "M"), (1.0e3, "k")] {
+        if size >= unit {
+            let scaled = value / unit;
+            return if scaled.abs() >= 9.95 {
+                format!("{scaled:.0}{suffix}")
+            } else {
+                format!("{scaled:.1}{suffix}")
+            };
+        }
+    }
+    if size >= 10.0 || value == value.round() {
         format!("{value:.0}")
     } else if size >= 1.0 {
         format!("{value:.1}")
