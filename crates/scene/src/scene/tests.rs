@@ -7137,6 +7137,53 @@ fn an_environment_s_ambience_plays_once_its_scenery_grows_in_carried_into_the_sp
 }
 
 #[test]
+fn an_environment_s_client_side_sounds_are_heard_as_its_ambience_s_budget_says() {
+    use crate::ambience::{Ambience, Sounds};
+    use std::sync::Arc;
+    let heard = |sounds: Option<Sounds>| {
+        let factory: crate::client_side::Factory = Arc::new(move |_space: &str| {
+            Box::new(Fake {
+                frames: 0,
+                told: Default::default(),
+            }) as Box<dyn crate::client_side::ClientSide>
+        });
+        let mut conversation = lobby(ConnectionRole::Owner);
+        conversation.set_client_sides(vec![(crate::test_support::SKY, factory)]);
+        if let Some(sounds) = sounds {
+            conversation.set_ambiences(vec![(
+                crate::test_support::SKY,
+                Arc::new(Ambience::new().with_sounds(sounds)),
+            )]);
+        }
+        conversation.apply(space(|_| {}));
+        conversation.take_actions();
+        let mut step = Step::default();
+        let mut feedback = felt();
+        let mut now = Instant::now();
+        for _ in 0..400 {
+            step.update(&senses(), &mut conversation, &mut feedback, now, FRAME);
+        }
+        feedback.take_ambient().for_each(drop);
+        // A sound a frame, 10 ms apart, for three seconds after the last heard.
+        let mut heard = Vec::new();
+        for _ in 0..300 {
+            now += Duration::from_millis(10);
+            step.update(&senses(), &mut conversation, &mut feedback, now, 0.01);
+            heard.extend(feedback.take_ambient().map(|(.., sounds)| sounds));
+        }
+        heard
+    };
+    // Without a budget, one in two seconds, as before.
+    assert_eq!(heard(None), [Sounds::default()]);
+    // Asked for at most eight a second, a sound every 130 ms of frames 10 ms apart, each with its budget for the mixer.
+    let show = Sounds::new()
+        .at_once(6)
+        .apart(Duration::from_millis(125))
+        .through_speech();
+    assert_eq!(heard(Some(show)), [show; 23]);
+}
+
+#[test]
 fn an_environment_arriving_elsewhere_is_carried_into_the_space_for_its_client_side_and_scenery() {
     use std::sync::{Arc, Mutex};
     // A client side that records the ray and head it is given, and makes a sound at its own origin.
@@ -7220,7 +7267,7 @@ fn an_environment_arriving_elsewhere_is_carried_into_the_space_for_its_client_si
     assert!(head.distance(Vec3::new(8.0, 1.6, 0.0)) < 1e-4, "{head}");
     drop(seen);
     // Its sound, made at its origin, is heard 8 m ahead of home.
-    let (_, position) = feedback.take_ambient().next_back().expect("a sound");
+    let (_, position, _) = feedback.take_ambient().next_back().expect("a sound");
     assert!(Vec3::from_array(position).distance(Vec3::new(0.0, 0.0, -8.0)) < 1e-4);
     // On the grid, nothing is carried.
     conversation.apply(space(|state| {
