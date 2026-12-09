@@ -27,7 +27,7 @@ jobs:
           fetch-depth: 0
       - uses: dtolnay/rust-toolchain@stable
       - name: Install Bake launcher
-        run: cargo install bake --locked
+        run: cargo install cargo-bake --locked
       - name: Detect an explicit release request
         id: detect
         env:
@@ -61,7 +61,7 @@ jobs:
           fetch-depth: 0
       - uses: dtolnay/rust-toolchain@stable
       - name: Install Bake launcher
-        run: cargo install bake --locked
+        run: cargo install cargo-bake --locked
       - name: Find workspace packages that need publishing
         id: packages
         env:

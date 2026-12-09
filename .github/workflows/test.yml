@@ -59,8 +59,8 @@ jobs:
         with:
           cache-save-if: ${{ github.ref == 'refs/heads/main' }}
           components: llvm-tools-preview
-          # Invalidate caches containing the retired socketry-cargo-bake launcher.
-          cache-shared-key: coverage-bake-launcher-v2
+          # Start new caches: older ones hold `cargo-bake` installed from `bake`, which blocks installing it from `cargo-bake`.
+          cache-shared-key: coverage-cargo-bake-v1
       # Compiled workspace libraries, kept by compiler arguments, so that what a change leaves alone is not compiled again; the instrumented build's arguments differ, so it never shares the plain build's. Rust's cache above keeps the dependencies. Test binaries are linked, which sccache cannot cache. Only main writes, as with Rust's cache.
       - uses: mozilla-actions/sccache-action@v0.0.9
       - name: Compile with sccache
@@ -112,7 +112,7 @@ jobs:
       # Rust's cache keeps both tools in ~/.cargo/bin, so that these reinstall nothing unless a newer version is released.
       - name: Install Bake launcher
         if: env.COVERAGE == 'true'
-        run: cargo install bake --locked
+        run: cargo install cargo-bake --locked
       - name: Install coverage tool
         if: env.COVERAGE == 'true'
         run: cargo install cargo-llvm-cov --locked
@@ -210,6 +210,8 @@ jobs:
       - uses: actions-rust-lang/setup-rust-toolchain@v2
         with:
           cache-save-if: ${{ github.ref == 'refs/heads/main' }}
+          # Start new caches: older ones hold `cargo-bake` installed from `bake`, which blocks installing it from `cargo-bake`.
+          cache-shared-key: android-cargo-bake-v1
           target: aarch64-linux-android
       - name: Install the Android NDK, platform and build tools
         run: |
@@ -223,7 +225,7 @@ jobs:
       # A debug build is signed with the local debug key, and is debuggable, which android:apk:verify must refuse even with the debug key's certificate pinned.
       - name: Check that the debug build fails the release check
         run: |
-          cargo install bake --locked
+          cargo install cargo-bake --locked
           keytool -list -v -keystore ~/.android/debug.keystore -alias androiddebugkey -storepass android \
             | sed -n 's/^[[:space:]]*SHA256: //p' | tr -d ':' | tr 'A-F' 'a-f' > "$RUNNER_TEMP/debug-certificate.sha256"
           if printed="$(cargo bake android:apk:verify target/debug/apk/tomori.apk --certificate "$RUNNER_TEMP/debug-certificate.sha256" 2>&1)"; then
@@ -272,6 +274,8 @@ jobs:
       - uses: actions-rust-lang/setup-rust-toolchain@v2
         with:
           cache-save-if: ${{ github.ref == 'refs/heads/main' }}
+          # Start new caches: older ones hold `cargo-bake` installed from `bake`, which blocks installing it from `cargo-bake`.
+          cache-shared-key: android-release-cargo-bake-v1
       - name: Build the APK, unsigned
         run: |
           export RELEASE_ARTIFACTS="$RUNNER_TEMP/release-artifacts"
@@ -335,9 +339,9 @@ jobs:
       - uses: actions-rust-lang/setup-rust-toolchain@v2
         with:
           cache-save-if: ${{ github.ref == 'refs/heads/main' }}
-          cache-shared-key: releases-bake-launcher-v1
+          cache-shared-key: releases-cargo-bake-v1
       - name: Install Bake launcher
-        run: cargo install bake --locked
+        run: cargo install cargo-bake --locked
       - name: Reject hand edits to the generated release notes
         env:
           # A pull request's checkout merges it into its base branch as that is now, the merge's first parent; the event's base SHA can be older, from when the pull request was opened, and would count the base branch's own commits since. A merge group uses its own base. A push checks against the branch's tip before it, catching an edit that passed its pull request's check, such as one with a forged `Release:` trailer on the pull request's own commits. Empty on manual runs, which check nothing.
