@@ -4054,8 +4054,6 @@ name = "tomori-bake"
 version = "0.0.0"
 dependencies = [
  "bake",
- "bake-releases",
- "bake-test",
  "base-project",
  "serde_json",
  "tempfile",
