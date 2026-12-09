@@ -14,5 +14,5 @@ android_tools() {
         rustup target add aarch64-linux-android
         cargo install cargo-apk --version 0.10.0 --locked
     fi
-    cargo install bake --locked
+    cargo install cargo-bake --locked
 }
