@@ -47,7 +47,11 @@ fn the_executable_lists_its_tasks_and_refuses_an_unknown_one() {
     let unknown = bake(root(), &["unknown-task"]);
     assert!(!unknown.status.success());
     let error = String::from_utf8(unknown.stderr).unwrap();
-    assert!(error.starts_with("bake: unknown task"), "{error}");
+    // Bake reports errors through base-console, as text or JSON.
+    assert!(
+        error.contains("unknown task") && error.contains("unknown-task"),
+        "{error}"
+    );
 }
 
 #[test]

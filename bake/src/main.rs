@@ -7,13 +7,7 @@ mod android;
 mod test;
 
 fn main() -> ExitCode {
-    match bake::Registry::discover().and_then(|registry| registry.run().map(|_| ())) {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(error) => {
-            eprintln!("bake: {error}");
-            ExitCode::FAILURE
-        }
-    }
+    bake::main()
 }
 
 #[path = "bake_generated_tasks/mod.rs"]
