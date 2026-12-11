@@ -5,7 +5,7 @@ edition = "2024"
 publish = false
 
 [dependencies]
-bake = ">=0.20.2"
+bake = ">=0.24"
 base-project = ">=0.1.13"
 # 0.3.10 runs `test:coverage --nextest true`, which the Test workflow uses.
 bake-test = ">=0.3.10"
