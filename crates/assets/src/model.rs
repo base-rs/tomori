@@ -167,18 +167,42 @@ impl Node {
     }
 }
 
-/// A triangle list of a mesh, with one material: its vertices' attributes, all as many as its positions, and indices
-/// of its triangles' corners.
+/// How many texture coordinate sets a primitive may carry, glTF's `TEXCOORD_0` to `TEXCOORD_3`.
+pub const TEXTURE_COORDINATE_SETS: usize = 4;
+
+/// How many sets of layer weights a primitive may carry, glTF's `_LAYER_WEIGHTS_0` on, four layers to a set.
+pub const LAYER_WEIGHT_SETS: usize = 16;
+
+/// Which vertex streams a primitive carries, each a vertex buffer of its own on the GPU, so that a pipeline binds only
+/// the streams it reads: positions; shading, its normals and colours; surface, its texture coordinates, tangents and
+/// layer weights; and skin, its joints and weights. See `docs/proposals/material-model.md`, section 1.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Streams {
+    pub position: bool,
+    pub shading: bool,
+    pub surface: bool,
+    pub skin: bool,
+}
+
+/// A triangle list of a mesh, with one material: its vertices' attributes, each a stream of its own, empty where it
+/// carries none and otherwise as many as its positions, and indices of its triangles' corners.
 #[derive(Clone, Debug, Default, PartialEq)]
 #[non_exhaustive]
 pub struct Primitive {
     pub positions: Vec<Vec3>,
     /// Unit normals, or none, when they are taken from each triangle's own.
     pub normals: Vec<Vec3>,
-    /// Texture coordinates, or none.
-    pub uvs: Vec<Vec2>,
+    /// Its texture coordinate sets, set `n` at index `n`, at most [`TEXTURE_COORDINATE_SETS`], each empty or one for
+    /// each vertex: an authored or generated mapping in set 0, a chunk's or an instance's unique texture in set 1.
+    pub texture_coordinates: Vec<Vec<Vec2>>,
+    /// Unit tangents, the bitangent's handedness in `w`, for normal maps on smooth meshes, or none: a faceted mesh's
+    /// tangent frames come from screen-space derivatives.
+    pub tangents: Vec<Vec4>,
     /// Vertex colours, linear RGBA, or none, as white.
     pub colors: Vec<Vec4>,
+    /// Layer weights, set `n` weighing layers `4n` to `4n + 3` of a layered material at each corner, at most
+    /// [`LAYER_WEIGHT_SETS`], each empty or one for each vertex.
+    pub layer_weights: Vec<Vec<Vec4>>,
     /// Each vertex's joints, indices into its node's skin, and weights, which sum to one, or none for a mesh that is
     /// not skinned.
     pub joints: Vec<[u16; INFLUENCES]>,
@@ -209,6 +233,47 @@ impl Primitive {
     pub fn with_material(mut self, material: usize) -> Self {
         self.material = Some(material);
         self
+    }
+
+    /// This primitive, its texture coordinate set `set` `coordinates`, any sets before it empty.
+    pub fn with_texture_coordinates(mut self, set: usize, coordinates: Vec<Vec2>) -> Self {
+        if self.texture_coordinates.len() <= set {
+            self.texture_coordinates.resize_with(set + 1, Vec::new);
+        }
+        self.texture_coordinates[set] = coordinates;
+        self
+    }
+
+    /// This primitive, its vertices' layer weights `layer_weights`, set by set.
+    pub fn with_layer_weights(mut self, layer_weights: Vec<Vec<Vec4>>) -> Self {
+        self.layer_weights = layer_weights;
+        self
+    }
+
+    /// This primitive, its tangents `tangents`.
+    pub fn with_tangents(mut self, tangents: Vec<Vec4>) -> Self {
+        self.tangents = tangents;
+        self
+    }
+
+    /// Its texture coordinate set `set`, empty if it carries none.
+    pub fn texture_coordinate_set(&self, set: usize) -> &[Vec2] {
+        self.texture_coordinates.get(set).map_or(&[], Vec::as_slice)
+    }
+
+    /// The streams it carries.
+    pub fn streams(&self) -> Streams {
+        fn any<T>(sets: &[Vec<T>]) -> bool {
+            sets.iter().any(|set| !set.is_empty())
+        }
+        Streams {
+            position: !self.positions.is_empty(),
+            shading: !self.normals.is_empty() || !self.colors.is_empty(),
+            surface: any(&self.texture_coordinates)
+                || !self.tangents.is_empty()
+                || any(&self.layer_weights),
+            skin: !self.joints.is_empty(),
+        }
     }
 
     /// The smallest box that holds its positions: its least and greatest corners.
@@ -490,13 +555,44 @@ impl Model {
         }
         for primitive in self.meshes.iter().flat_map(|mesh| &mesh.primitives) {
             let count = primitive.positions.len();
+            for (what, sets, limit) in [
+                (
+                    "texture coordinate sets",
+                    primitive.texture_coordinates.len(),
+                    TEXTURE_COORDINATE_SETS,
+                ),
+                (
+                    "sets of layer weights",
+                    primitive.layer_weights.len(),
+                    LAYER_WEIGHT_SETS,
+                ),
+            ] {
+                if sets > limit {
+                    return Err(Error::invalid(format!(
+                        "a primitive has {sets} {what}, more than {limit}"
+                    )));
+                }
+            }
             for (what, length) in [
                 ("normals", primitive.normals.len()),
-                ("texture coordinates", primitive.uvs.len()),
+                ("tangents", primitive.tangents.len()),
                 ("colours", primitive.colors.len()),
                 ("joints", primitive.joints.len()),
                 ("weights", primitive.weights.len()),
-            ] {
+            ]
+            .into_iter()
+            .chain(
+                primitive
+                    .texture_coordinates
+                    .iter()
+                    .map(|set| ("texture coordinates", set.len())),
+            )
+            .chain(
+                primitive
+                    .layer_weights
+                    .iter()
+                    .map(|set| ("layer weights", set.len())),
+            ) {
                 if length != 0 && length != count {
                     return Err(Error::invalid(format!(
                         "a primitive has {length} {what} for {count} vertices"
@@ -670,6 +766,54 @@ mod tests {
     }
 
     #[test]
+    fn a_primitive_says_which_streams_it_carries() {
+        let bare = triangle();
+        assert_eq!(
+            bare.streams(),
+            Streams {
+                position: true,
+                ..Streams::default()
+            }
+        );
+        assert_eq!(Primitive::default().streams(), Streams::default());
+        let coloured = triangle().with_colors(vec![Vec4::ONE; 3]);
+        assert!(coloured.streams().shading && !coloured.streams().surface);
+        let lit = Primitive::new(bare.positions.clone(), vec![Vec3::Z; 3], vec![0, 1, 2]);
+        assert!(lit.streams().shading);
+        // A set of its own, or tangents, or layer weights, is the surface stream; an empty set is none.
+        let unique = triangle().with_texture_coordinates(1, vec![Vec2::ZERO; 3]);
+        assert!(unique.texture_coordinate_set(0).is_empty());
+        assert_eq!(unique.texture_coordinate_set(1).len(), 3);
+        assert!(unique.streams().surface);
+        assert!(
+            !triangle()
+                .with_texture_coordinates(0, Vec::new())
+                .streams()
+                .surface
+        );
+        assert!(triangle().with_tangents(vec![Vec4::X; 3]).streams().surface);
+        assert!(
+            triangle()
+                .with_layer_weights(vec![vec![Vec4::X; 3]])
+                .streams()
+                .surface
+        );
+        assert!(
+            !triangle()
+                .with_layer_weights(vec![Vec::new()])
+                .streams()
+                .surface
+        );
+        // Set again, a set is replaced.
+        let again = unique.with_texture_coordinates(1, vec![Vec2::ONE; 3]);
+        assert_eq!(again.texture_coordinate_set(1), [Vec2::ONE; 3]);
+        assert_eq!(again.texture_coordinates.len(), 2);
+        let mut skinned = triangle();
+        skinned.joints = vec![[0; INFLUENCES]; 3];
+        assert!(skinned.streams().skin);
+    }
+
+    #[test]
     fn broken_references_are_refused() {
         let mesh = || vec![Mesh::new("triangle", vec![triangle()])];
         let node = || Node::new("node", Transform::IDENTITY);
@@ -740,6 +884,31 @@ mod tests {
                 vec![Mesh::new("m", vec![primitive])]
             ))
             .contains("1 normals")
+        );
+        // Texture coordinates, tangents and layer weights likewise, set by set, and no more sets than allowed.
+        let one = |primitive: Primitive| {
+            refused(built(
+                vec![node()],
+                vec![0],
+                vec![Mesh::new("m", vec![primitive])],
+            ))
+        };
+        assert!(
+            one(triangle().with_texture_coordinates(2, vec![Vec2::ZERO; 2]))
+                .contains("2 texture coordinates for 3")
+        );
+        assert!(one(triangle().with_tangents(vec![Vec4::X])).contains("1 tangents"));
+        assert!(
+            one(triangle().with_layer_weights(vec![vec![Vec4::X; 3], vec![Vec4::X]]))
+                .contains("1 layer weights")
+        );
+        assert!(
+            one(triangle().with_texture_coordinates(4, vec![Vec2::ZERO; 3]))
+                .contains("5 texture coordinate sets, more than 4")
+        );
+        assert!(
+            one(triangle().with_layer_weights(vec![Vec::new(); 17]))
+                .contains("17 sets of layer weights, more than 16")
         );
         let mut primitive = triangle();
         primitive.joints = vec![[0; INFLUENCES]; 3];

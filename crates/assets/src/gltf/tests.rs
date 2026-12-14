@@ -70,8 +70,8 @@ impl Glb {
         self.accessor(&bytes, 5126, values.len() / width, kind, false)
     }
 
-    /// A two-bone arm: a triangle with positions, normals, normalized texture coordinates, colours, two sets of
-    /// influences and 16-bit indices, a material with a PNG texture, a skin and an animation that bends its elbow.
+    /// A two-bone arm: a triangle with positions, normals, normalized texture coordinates and a second set, tangents,
+    /// colours, a set of layer weights, two sets of influences and 16-bit indices, a material with a PNG texture, a skin and an animation that bends its elbow.
     pub(crate) fn arm() -> Self {
         let mut glb = Self::empty();
         let positions = glb.floats(&[0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 2.0, 0.0, 0.0], "VEC3", 3);
@@ -113,6 +113,16 @@ impl Glb {
             .collect();
         let rotations = glb.accessor(&rotations, 5122, 2, "VEC4", true);
         let steps = glb.floats(&[0.0, 0.0, 0.0, 0.0, 0.1, 0.0], "VEC3", 3);
+        // After the others, whose accessors the tests below name by number.
+        let unique = glb.floats(&[0.0, 0.0, 0.5, 0.0, 0.5, 0.5], "VEC2", 2);
+        let tangents = glb.floats(&[1.0, 0.0, 0.0, 1.0].repeat(3), "VEC4", 4);
+        let layers = glb.accessor(
+            &[255, 0, 0, 0, 0, 255, 0, 0, 128, 127, 0, 0],
+            5121,
+            3,
+            "VEC4",
+            true,
+        );
         let mut png = Vec::new();
         image::RgbaImage::from_raw(2, 2, vec![255; 16])
             .unwrap()
@@ -131,6 +141,7 @@ impl Glb {
         glb.json["meshes"] = json!([{"name": "arm", "primitives": [{
             "attributes": {
                 "POSITION": positions, "NORMAL": normals, "TEXCOORD_0": uvs, "COLOR_0": colors,
+                "TEXCOORD_1": unique, "TANGENT": tangents, "_LAYER_WEIGHTS_0": layers,
                 "JOINTS_0": joints, "WEIGHTS_0": weights, "JOINTS_1": more_joints, "WEIGHTS_1": more_weights,
             },
             "indices": indices,
@@ -224,7 +235,31 @@ fn a_skinned_arm_is_read_with_everything_it_has() {
         primitive.normals,
         [glam::Vec3::Z, glam::Vec3::Z, glam::Vec3::Y]
     );
-    assert_eq!(primitive.uvs[1], glam::Vec2::new(1.0, 0.0));
+    assert_eq!(primitive.texture_coordinates.len(), 2);
+    assert_eq!(
+        primitive.texture_coordinate_set(0)[1],
+        glam::Vec2::new(1.0, 0.0)
+    );
+    assert_eq!(
+        primitive.texture_coordinate_set(1)[2],
+        glam::Vec2::splat(0.5)
+    );
+    assert!(primitive.texture_coordinate_set(2).is_empty());
+    assert_eq!(primitive.tangents, [glam::Vec4::new(1.0, 0.0, 0.0, 1.0); 3]);
+    assert_eq!(primitive.layer_weights.len(), 1);
+    assert_eq!(
+        primitive.layer_weights[0][1],
+        glam::Vec4::new(0.0, 1.0, 0.0, 0.0)
+    );
+    assert_eq!(
+        primitive.streams(),
+        crate::Streams {
+            position: true,
+            shading: true,
+            surface: true,
+            skin: true
+        }
+    );
     assert_eq!(primitive.colors[0], glam::Vec4::new(1.0, 0.0, 0.0, 1.0));
     // Weights are made to sum to one.
     assert_eq!(primitive.weights[2][0], 1.0);
@@ -426,6 +461,14 @@ fn a_broken_or_hostile_file_is_refused_with_what_is_wrong() {
         glb.json["meshes"][0]["primitives"][0]["attributes"]["TEXCOORD_0"] = json!(integers);
     });
     invalid(|glb| {
+        let integers = glb.accessor(&[0; 12], 5121, 3, "VEC4", false);
+        glb.json["meshes"][0]["primitives"][0]["attributes"]["_LAYER_WEIGHTS_0"] = json!(integers);
+    });
+    invalid(|glb| {
+        let integers = glb.accessor(&[0; 12], 5121, 3, "VEC4", true);
+        glb.json["meshes"][0]["primitives"][0]["attributes"]["TANGENT"] = json!(integers);
+    });
+    invalid(|glb| {
         let corrupt = glb.view(b"\x89PNG\r\n\x1a\n broken");
         glb.json["images"][0]["bufferView"] = json!(corrupt);
     });
@@ -598,7 +641,9 @@ fn what_else_gltf_allows_is_read_too() {
     assert_eq!(primitives[0].colors[0].w, 0.5);
     assert!(
         primitives[1].normals.is_empty()
-            && primitives[1].uvs.is_empty()
+            && primitives[1].texture_coordinates.is_empty()
+            && primitives[1].tangents.is_empty()
+            && primitives[1].layer_weights.is_empty()
             && primitives[1].colors.is_empty()
     );
     assert_eq!((model.textures[0].width, model.textures[0].height), (2, 2));
@@ -620,6 +665,19 @@ fn attributes_and_matrices_of_another_count_are_refused() {
     invalid(|glb| glb.json["meshes"][0]["primitives"][0]["attributes"]["NORMAL"] = json!(2));
     invalid(|glb| glb.json["meshes"][0]["primitives"][0]["attributes"]["COLOR_0"] = json!(4));
     invalid(|glb| glb.json["meshes"][0]["primitives"][0]["attributes"]["COLOR_0"] = json!(8));
+    for attribute in ["TEXCOORD_1", "TANGENT", "_LAYER_WEIGHTS_0"] {
+        let mut glb = Glb::arm();
+        let short = glb.floats(&[0.0; 8], "VEC4", 4);
+        let short_coordinates = glb.floats(&[0.0; 4], "VEC2", 2);
+        glb.json["meshes"][0]["primitives"][0]["attributes"][attribute] =
+            json!(if attribute == "TEXCOORD_1" {
+                short_coordinates
+            } else {
+                short
+            });
+        let error = glb.read().unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::Invalid, "{attribute}: {error}");
+    }
     invalid(|glb| {
         let joints = glb.accessor(&[0; 8], 5121, 2, "VEC4", false);
         glb.json["meshes"][0]["primitives"][0]["attributes"]["JOINTS_0"] = json!(joints);

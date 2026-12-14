@@ -195,7 +195,7 @@ impl<T> Slots<T> {
         value
     }
 
-    fn values(&self) -> impl Iterator<Item = (u32, &T)> {
+    fn values(&self) -> impl Iterator<Item = (u32, &T)> + Clone {
         self.slots
             .iter()
             .enumerate()
@@ -414,6 +414,14 @@ impl World {
     /// `material`, if it is here.
     pub fn material(&self, material: MaterialId) -> Option<&Material> {
         self.materials.get(material.0).map(|(_, material)| material)
+    }
+
+    /// Every material kept with `root`, in the order of their slots.
+    pub fn materials(&self, root: RootId) -> impl Iterator<Item = &Material> + Clone {
+        self.materials
+            .values()
+            .filter(move |(_, (owner, _))| *owner == root)
+            .map(|(_, (_, material))| material)
     }
 
     /// `material`, to change it, if it is here: what it draws is drawn so from the next frame.

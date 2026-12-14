@@ -110,8 +110,18 @@ impl Primitive {
         Primitive {
             positions: picked(&self.positions, &used),
             normals: picked(&self.normals, &used),
-            uvs: picked(&self.uvs, &used),
+            texture_coordinates: self
+                .texture_coordinates
+                .iter()
+                .map(|set| picked(set, &used))
+                .collect(),
+            tangents: picked(&self.tangents, &used),
             colors: picked(&self.colors, &used),
+            layer_weights: self
+                .layer_weights
+                .iter()
+                .map(|set| picked(set, &used))
+                .collect(),
             joints: picked(&self.joints, &used),
             weights: picked(&self.weights, &used),
             indices,

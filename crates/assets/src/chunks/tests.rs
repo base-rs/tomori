@@ -15,10 +15,13 @@ use crate::Transform;
 use crate::bounds::tests::cuboid;
 
 /// A rolling ground `across` by `deep` quads, each `step` across, from the origin, each quad with corners of its own,
-/// its own normal, colour and texture coordinates, as a faceted scenery's ground is drawn.
+/// its own normal, colour, two sets of texture coordinates, tangent and layer weights, as a faceted scenery's ground is
+/// drawn.
 fn ground(across: u32, deep: u32, step: f32) -> Primitive {
     let height = |x: f32, z: f32| (x * 0.3).sin() * 0.5 + (z * 0.2).cos() * 0.4;
-    let mut primitive = Primitive::default();
+    let mut primitive = Primitive::default()
+        .with_texture_coordinates(1, Vec::new())
+        .with_layer_weights(vec![Vec::new()]);
     for row in 0..deep {
         for column in 0..across {
             let corner = |dx: u32, dz: u32| {
@@ -36,9 +39,14 @@ fn ground(across: u32, deep: u32, step: f32) -> Primitive {
             primitive
                 .colors
                 .extend([Vec4::new(0.3 + shade * 0.1, 0.4, 0.2, 1.0); 4]);
-            primitive
-                .uvs
+            primitive.texture_coordinates[0]
                 .extend(corners.map(|corner| Vec2::new(corner.x, corner.z)));
+            primitive.texture_coordinates[1]
+                .extend(corners.map(|corner| Vec2::new(corner.x, corner.z) / 7.0));
+            primitive
+                .tangents
+                .extend([Vec4::new(1.0, 0.0, 0.0, 1.0); 4]);
+            primitive.layer_weights[0].extend([Vec4::new(1.0 - shade, shade, 0.0, 0.0); 4]);
             primitive
                 .indices
                 .extend([start, start + 1, start + 2, start, start + 2, start + 3]);
@@ -48,7 +56,8 @@ fn ground(across: u32, deep: u32, step: f32) -> Primitive {
     primitive
 }
 
-/// `primitive` with `other`'s triangles after its own, `other`'s vertices facing up, white, at no texture coordinate.
+/// `primitive` with `other`'s triangles after its own, `other`'s vertices facing up, white, at no texture coordinate,
+/// along x, wholly of the first layer.
 fn with(mut primitive: Primitive, other: &Primitive) -> Primitive {
     let offset = primitive.positions.len() as u32;
     primitive.positions.extend(&other.positions);
@@ -59,7 +68,15 @@ fn with(mut primitive: Primitive, other: &Primitive) -> Primitive {
     primitive
         .colors
         .extend(std::iter::repeat_n(Vec4::ONE, count));
-    primitive.uvs.extend(std::iter::repeat_n(Vec2::ZERO, count));
+    for set in &mut primitive.texture_coordinates {
+        set.extend(std::iter::repeat_n(Vec2::ZERO, count));
+    }
+    primitive
+        .tangents
+        .extend(std::iter::repeat_n(Vec4::new(1.0, 0.0, 0.0, 1.0), count));
+    for set in &mut primitive.layer_weights {
+        set.extend(std::iter::repeat_n(Vec4::X, count));
+    }
     primitive
         .indices
         .extend(other.indices.iter().map(|index| index + offset));
@@ -67,12 +84,12 @@ fn with(mut primitive: Primitive, other: &Primitive) -> Primitive {
 }
 
 /// A corner with every attribute it has, to the bit, its absent ones as nothing.
-type Corner = [u32; 12];
+type Corner = [u32; 22];
 
 /// Each triangle of `primitive`, its corners in its order.
 fn triangles(primitive: &Primitive) -> Vec<[Corner; 3]> {
     let corner = |vertex: usize| {
-        let mut corner = [0; 12];
+        let mut corner = [0; 22];
         let values = primitive.positions[vertex]
             .to_array()
             .into_iter()
@@ -88,11 +105,24 @@ fn triangles(primitive: &Primitive) -> Vec<[Corner; 3]> {
                     .get(vertex)
                     .map_or([0.0; 4], |c| c.to_array()),
             )
+            .chain((0..2).flat_map(|set| {
+                primitive
+                    .texture_coordinate_set(set)
+                    .get(vertex)
+                    .map_or([0.0; 2], |coordinates| coordinates.to_array())
+            }))
             .chain(
                 primitive
-                    .uvs
+                    .tangents
                     .get(vertex)
-                    .map_or([0.0; 2], |uv| uv.to_array()),
+                    .map_or([0.0; 4], |tangent| tangent.to_array()),
+            )
+            .chain(
+                primitive
+                    .layer_weights
+                    .first()
+                    .and_then(|set| set.get(vertex))
+                    .map_or([0.0; 4], |weights| weights.to_array()),
             );
         for (slot, value) in corner.iter_mut().zip(values) {
             *slot = value.to_bits();
@@ -167,7 +197,14 @@ fn a_large_primitive_is_split_into_chunks_that_together_draw_every_triangle_as_i
                 .iter()
                 .all(|index| (*index as usize) < chunk.positions.len())
         );
-        for attribute in [chunk.normals.len(), chunk.colors.len(), chunk.uvs.len()] {
+        for attribute in [
+            chunk.normals.len(),
+            chunk.colors.len(),
+            chunk.texture_coordinate_set(0).len(),
+            chunk.texture_coordinate_set(1).len(),
+            chunk.tangents.len(),
+            chunk.layer_weights[0].len(),
+        ] {
             assert_eq!(attribute, chunk.positions.len());
         }
         assert!(chunk.joints.is_empty() && chunk.weights.is_empty());
@@ -241,7 +278,7 @@ fn what_fits_in_a_chunk_is_skinned_or_has_no_size_is_kept_whole() {
     // A strip 20 m long and 2 m deep is cut along its length alone, into three cells of 6.7 m, each chunk as deep as
     // the strip, without the texture coordinates it has none of.
     let mut strip = ground(20, 2, 1.0);
-    strip.uvs.clear();
+    strip.texture_coordinates.clear();
     let chunks = strip.chunks(8.0);
     assert_eq!(chunks.len(), 3);
     for chunk in &chunks {
@@ -250,7 +287,9 @@ fn what_fits_in_a_chunk_is_skinned_or_has_no_size_is_kept_whole() {
             high.x - low.x <= 8.0 + 1e-4 && high.z - low.z == 2.0,
             "{low} {high}"
         );
-        assert!(chunk.uvs.is_empty() && chunk.normals.len() == chunk.positions.len());
+        assert!(
+            chunk.texture_coordinates.is_empty() && chunk.normals.len() == chunk.positions.len()
+        );
     }
     assert_eq!(
         chunks

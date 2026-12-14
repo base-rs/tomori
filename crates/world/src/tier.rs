@@ -37,6 +37,37 @@ impl Tier {
             Tier::Ultra => "ultra",
         }
     }
+
+    /// What it affords a material, and an environment's materials together.
+    pub fn budget(self) -> TierBudget {
+        match self {
+            Tier::Low => TierBudget {
+                layers: 4,
+                reads: 1,
+                variants: 16,
+            },
+            Tier::High => TierBudget {
+                layers: 4,
+                reads: 6,
+                variants: 32,
+            },
+            Tier::Ultra => TierBudget {
+                layers: 4,
+                reads: 16,
+                variants: 64,
+            },
+        }
+    }
+}
+
+/// What a tier affords: how many of a material's layers it keeps, dropping the faintest past them; how many texture
+/// reads a pixel of scenery may cost; and how many shader variants an environment's materials may need. See
+/// `docs/proposals/material-model.md`, section 4.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct TierBudget {
+    pub layers: usize,
+    pub reads: usize,
+    pub variants: usize,
 }
 
 impl std::fmt::Display for Tier {

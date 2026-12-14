@@ -10,9 +10,11 @@
 //!   scene's within it, an environment's scenery carried into the scene, an avatar's. Only active roots are culled.
 //! - **Items:** something drawn, by a mesh the backend names by an opaque id, in a [`Layer`], static or dynamic, once or
 //!   as many instances, each with its bounds in its root's coordinates, or none, never culled.
-//! - **Materials:** how each item, or each of its instances, is shaded, as a [`Material`]: its shading model, base
-//!   colour, textures by digest, roughness and metalness, emission, alpha and whether it is hazed and lit by its root's
-//!   lights, which each render path reads at its own fidelity.
+//! - **Materials:** how each item, or each of its instances, is shaded, as a [`Material`]: its shading model, its
+//!   surface of one or more layers, each of inputs, constants, textures by digest read by their coordinates or
+//!   procedural functions, its unique texture, its alpha and whether it is hazed and lit by its root's lights, which
+//!   each tier reduces to what it samples and computes, [`Material::features`], and a [`Census`] counts against each
+//!   tier's budget.
 //! - **Lights:** each with where it is, how far it reaches, its colour and falloff, and each root's environment light.
 //!   Each frame, each instance seen is lit by at most [`LIGHTS_PER_INSTANCE`] of its root's lights, of at most
 //!   [`LIGHTS`] the views may see, as [`assign`] chooses them, which a backend reads as [`World::lit`].
@@ -26,17 +28,22 @@
 //! placed stops growing, so a frame costs no allocation. Borrowing Bevy's designs, not its crates: its render world, its
 //! `Aabb`, `Frustum`, `NoFrustumCulling` and `VisibleEntities`, each by name and meaning where they fit.
 mod bvh;
+mod census;
 mod light;
-mod material;
+pub mod material;
 mod tier;
 mod view;
 mod world;
 
+pub use census::{Census, Overrun, TierCensus};
 pub use light::{
     EnvironmentLight, FADE, Falloff, LIGHTS, LIGHTS_PER_INSTANCE, Light, LightId, Lit, assign,
 };
-pub use material::{Alpha, Material, MaterialId, Shading};
-pub use tier::Tier;
+pub use material::{
+    Alpha, Coordinates, Features, Input, Material, MaterialId, Shading, Surface, TextureReference,
+    UniqueTexture,
+};
+pub use tier::{Tier, TierBudget};
 pub use tomori_assets::Digest;
 pub use tomori_assets::bounds::{Aabb, Frustum, Tally};
 pub use view::{EYES, Views, eye};
