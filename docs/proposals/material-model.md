@@ -181,7 +181,9 @@ Ideas only: no dependency is proposed.
 
 ### Variants and pipelines
 
-- **One shader source for each shading model,** composed from modules by feature, as Tomori already composes `haze.wgsl` into every shader (`tomori_assets::haze::shader`): one module for each coordinates mode, layering, the unique texture, each procedural function. Features that change bindings or streams are composed in; numbers are WGSL `override` constants (`PipelineCompilationOptions::constants`) or entries in the material buffer.
+- **Where it lives.** `tomori-render` owns the material pipeline: the shaders, the variants by feature and tier, the bind groups and the texture arrays. `tomori-world` holds the model as data and no GPU code. `tomori-assets` loads and describes models (glTF import, primitives with their texture coordinate sets, tangents and layer weights) and owns no pipeline. There is **no new crate for the material system**: `tomori-world` is already shared by the server and every client, and `tomori-render` is already where every client's drawing is.
+- **Where model drawing is today, and the dependency.** Today `tomori-assets` draws models itself: its `gpu` feature holds `gpu::Renderer`, `GpuModel`, `Batch`, `Lighting` and `model.wgsl`, composed with `haze.wgsl`. `tomori-render` depends on `tomori-assets` with `default-features = false`, and `tomori-assets` depends on `tomori-render` in its tests only (`test-gpu`), which is a cycle only while the drawing and its tests stay in `tomori-assets`. Moving them into `tomori-render` (stage 2) removes the `gpu` feature, `wgpu` and `bytemuck` from `tomori-assets` and its dev-dependency on `tomori-render`, leaving the direction one way: `tomori-render` depends on `tomori-assets` and `tomori-world`, never the reverse. `haze.wgsl` and its `shader` composition stay in `tomori-assets`, which `tomori-render` already uses.
+- **One shader source for each shading model,** composed from modules by feature, as Tomori already composes `haze.wgsl` into every shader (`tomori_assets::haze::shader`), now in `tomori-render`: one module for each coordinates mode, layering, the unique texture, each procedural function. Features that change bindings or streams are composed in; numbers are WGSL `override` constants (`PipelineCompilationOptions::constants`) or entries in the material buffer.
 - **The pipeline key:** (shading model, vertex streams, `Features`, alpha, sides, pass). An environment's materials have few distinct keys: the farmyard about a dozen in each tier.
 - **Compiled when an environment is loaded,** for its tier, never at first draw, with wgpu's pipeline cache on Vulkan kept in the app's cache directory between sessions, so that the Quest compiles each variant once.
 - **The shader rule holds:** no uniform struct or array passed by value (`rendering.md`). Materials live in a storage buffer, outside that rule, and are read field by field anyway.
@@ -213,7 +215,7 @@ At 128² per 7 m chunk, about 5.5 cm a texel, two ASTC 6×6 textures with mips c
 
 | Pipeline today | Becomes | Why |
 | --- | --- | --- |
-| Models (`tomori-assets`' `model.wgsl`): the farmyard's scenery, the hens | **the material pipeline**, `Stylised` and later `PhysicallyBased`, with variants by feature | it draws most pixels and gains everything here |
+| Models (`model.wgsl`, drawn by `tomori-assets`' `gpu` feature today): the farmyard's scenery, the hens | **the material pipeline in `tomori-render`**, drawing moved there from `tomori-assets`, `Stylised` and later `PhysicallyBased`, with variants by feature | it draws most pixels and gains everything here |
 | Controllers (`controllers.wgsl`, glTF and KTX2) | the material pipeline, `PhysicallyBased`, `Set(0)` | an authored glTF like any other |
 | Sky's platform and shrine (`sky.wgsl`, its build-time lightmap) | the material pipeline, `Stylised`, its lightmap a unique texture on `TextureCoordinates(1)` | its lightmap already is a unique texture |
 | The swarm, Tomori's cubes, people, diagrams' solids (`swarm.wgsl`) | **stays its own**, instanced, described by `Own` materials | its contracts (a pixel at least, glow, back faces culled) and its instance layout are its own; it reads no textures |
@@ -307,8 +309,8 @@ Each ships on its own and passes its gate on the Quest 3, at 72 Hz in High at it
 
 | Stage | What | Gate | Size |
 | --- | --- | --- | --- |
-| **1. The model as data** | `Material` as above in `tomori-world`: `Surface`, `Layer`, `Input`, `Coordinates`, `UniqueTexture`, `Material::features(tier)`. `tomori_assets::Primitive` gains texture coordinate sets, tangents and layer weights, stored as streams. Today's pipelines draw it unchanged. #568 lands renamed | render tests pixel for pixel in every tier; the census lists each environment's variants and reads for each tier, within budget, on CI | M: 2 PRs |
-| **2. The material pipeline, one layer** | the model pipeline becomes the material pipeline: variants by features, compiled at load, the pipeline cache, the material buffer, environment texture arrays, derivative tangent frames; coordinates `Set(n)`, `TopDown`, `FacePlane`, `WorldAxis`. The farmyard's earth, stone and bark again, each by its own coordinates; trunks given coordinates by their builder | High's eyes at most 0.3 ms over Low's at each viewpoint; the maintainer's review of previews and in the headset | M to L: 3 PRs |
+| **1. The model as data** | `Material` as above in `tomori-world`: `Surface`, `Layer`, `Input`, `Coordinates`, `UniqueTexture`, `Material::features(tier)`. `tomori_assets::Primitive` gains texture coordinate sets, tangents and layer weights, stored as streams. Today's pipelines, still in `tomori-assets` for models, draw it unchanged. #568 lands renamed | render tests pixel for pixel in every tier; the census lists each environment's variants and reads for each tier, within budget, on CI | M: 2 PRs |
+| **2. The material pipeline, one layer** | **the model drawing moves from `tomori-assets` to `tomori-render`** (`gpu::Renderer`, `model.wgsl` and their tests; the `gpu` feature and the dev-dependency on `tomori-render` go), and becomes the material pipeline: variants by features, compiled at load, the pipeline cache, the material buffer, environment texture arrays, derivative tangent frames; coordinates `Set(n)`, `TopDown`, `FacePlane`, `WorldAxis`. The farmyard's earth, stone and bark again, each by its own coordinates; trunks given coordinates by their builder | High's eyes at most 0.3 ms over Low's at each viewpoint; the maintainer's review of previews and in the headset | M to L: 3 PRs |
 | **3. Layered ground** | layered surfaces with vertex weights and height-aware blending; the generator's grass, gravel and moss with heights; the farmyard's ground weighted by its generators' rules | at most 0.5 ms over Low's in all; no visible repeat at 10 m in the maintainer's review | M: 2 PRs |
 | **4. Unique textures (megatexture lite)** | chunking and the unique set in `tomori-world`, the ground chart first; the server bakes each chunk's macro colour, occlusion, weights and wetness, served by digest through the environment's unique set; the unique array, faded in as it arrives; Low's one read | at most 0.2 ms over stage 3; the farmyard's unique textures at most 4 MB and baked within 2 s; nothing changed before a bake arrives | L: 3 PRs |
 | **5. Physically based, then baked light** | #551's stage 8 over these inputs (`PhysicallyBased` in High, `Stylised` in Low by the reduction), then its stage 10 writing baked light into the same unique coordinates; face charts for steep faces | #551's gates | as #551 |
@@ -334,9 +336,9 @@ Stage 1 can start at once. Stage 2 replaces step 3's look; stage 4 is the first 
 As each stage is built:
 
 - `rendering.md` gains the material model, the tier's reduction, the variant key, the bindings and the per-tier budgets, replacing "Faceted surfaces are textured by projection";
-- `assets.md` gains vertex attributes and streams, glTF's extensions read, and tangents;
+- `assets.md` gains vertex attributes and streams, glTF's extensions read, and tangents, and loses model drawing;
 - `content.md` gains unique sets and their bakes;
 - `farmyard.md` gains its layered ground and each surface's coordinates;
-- `crates.md` gains `tomori-texture-generator`.
+- `crates.md` gains `tomori-texture-generator`, the only new crate, and says model drawing is in `tomori-render`.
 
 Until each is built, this document is a proposal, not a requirement.
