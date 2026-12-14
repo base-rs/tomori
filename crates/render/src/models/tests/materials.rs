@@ -19,19 +19,25 @@ fn ktx2(width: u32, height: u32, srgb: bool, texel: impl Fn(u32, u32) -> [u8; 4]
     let level: Vec<u8> = (0..width * height)
         .flat_map(|index| texel(index % width, index / width))
         .collect();
+    // VK_FORMAT_R8G8B8A8_SRGB or _UNORM.
+    container(if srgb { 43 } else { 37 }, width, height, &[level])
+}
+
+/// A KTX2 texture of the Vulkan format `vk_format`, `width` by `height`, of `levels`, the largest first: one 2D image,
+/// one byte a texel's channel or block's byte, nothing more, its levels in order after its index of them.
+fn container(vk_format: u32, width: u32, height: u32, levels: &[Vec<u8>]) -> Vec<u8> {
     let mut bytes = vec![
         0xAB, b'K', b'T', b'X', b' ', b'2', b'0', 0xBB, b'\r', b'\n', 0x1A, b'\n',
     ];
-    // VK_FORMAT_R8G8B8A8_SRGB or _UNORM, one byte a texel's channel, one 2D image of one level, nothing more.
     for word in [
-        if srgb { 43 } else { 37 },
+        vk_format,
         1,
         width,
         height,
         0,
         0,
         1,
-        1,
+        levels.len() as u32,
         0,
         0,
         0,
@@ -41,11 +47,29 @@ fn ktx2(width: u32, height: u32, srgb: bool, texel: impl Fn(u32, u32) -> [u8; 4]
         bytes.extend(u32::to_le_bytes(word));
     }
     bytes.extend([0; 16]);
-    for word in [104u64, level.len() as u64, level.len() as u64] {
-        bytes.extend(word.to_le_bytes());
+    let mut offset = 80 + 24 * levels.len() as u64;
+    for level in levels {
+        for word in [offset, level.len() as u64, level.len() as u64] {
+            bytes.extend(word.to_le_bytes());
+        }
+        offset += level.len() as u64;
     }
-    bytes.extend(level);
+    for level in levels {
+        bytes.extend(level);
+    }
     bytes
+}
+
+/// A block of BC7's mode 6, every texel of it `color`, each channel's top seven bits, its lowest bit set.
+fn bc7(color: [u8; 4]) -> [u8; 16] {
+    // Mode 6 by its seventh bit, then each channel's two endpoints, alike, of seven bits each, then each endpoint's
+    // lowest bit; the texels' indices, all 0, choose the first.
+    let mut bits = 1u128 << 6;
+    for (index, value) in color.iter().flat_map(|value| [value, value]).enumerate() {
+        bits |= u128::from(value >> 1) << (7 + 7 * index);
+    }
+    bits |= 0b11 << 63;
+    bits.to_le_bytes()
 }
 
 /// A source holding textures as they arrive, each found by its digest.
@@ -166,7 +190,7 @@ fn material(color: Input<Vec4>, normal: Input<f32>) -> Material {
 }
 
 /// What `renderer` draws of `gpu`'s `batch` through an orthographic eye a metre across, 2 m from `middle` along
-/// `normal`, upright unless it looks straight down.
+/// `normal`, upright unless it looks nearly straight down or up.
 fn seen(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
@@ -180,7 +204,11 @@ fn seen(
             * glam::camera::rh::view::look_at_mat4(
                 middle + normal * 2.0,
                 middle,
-                if normal == Vec3::Y { -Vec3::Z } else { Vec3::Y },
+                if normal.y.abs() > 0.9 {
+                    -Vec3::Z
+                } else {
+                    Vec3::Y
+                },
             );
     renderer.prepare(queue, 0, view_projection, middle + normal * 2.0);
     let pixels = render(device, queue, 1, |pass| renderer.draw(pass, 0, gpu, batch));
@@ -232,7 +260,9 @@ fn each_coordinates_mode_lays_a_texture_where_its_points_say() {
         };
         type Sampled = fn(Vec3, Vec2) -> Vec2;
         // Each square, how its texture is laid, and where a point of it, in the scene and along the square, samples it.
-        let cases: [(Vec3, Vec3, Vec3, Coordinates, Sampled); 7] = [
+        let (sine, cosine) = 10f32.to_radians().sin_cos();
+        let (steep_sine, steep_cosine) = 20f32.to_radians().sin_cos();
+        let cases: [(Vec3, Vec3, Vec3, Coordinates, Sampled); 12] = [
             (Vec3::X, Vec3::Z, Vec3::Y, Coordinates::TopDown, |at, _| {
                 Vec2::new(at.x, at.z) / 2.0
             }),
@@ -265,6 +295,53 @@ fn each_coordinates_mode_lays_a_texture_where_its_points_say() {
                 Vec3::new(1.0, 1.0, 0.0).normalize(),
                 Coordinates::FacePlane,
                 |at, _| Vec2::new(-at.z, (at.x - at.y) * std::f32::consts::FRAC_1_SQRT_2) / 2.0,
+            ),
+            // Facing down, as a ceiling or an overhang's underside: along x, and against z, so that it is not mirrored
+            // seen from below.
+            (
+                Vec3::X,
+                Vec3::Z,
+                -Vec3::Y,
+                Coordinates::FacePlane,
+                |at, _| Vec2::new(at.x, -at.z) / 2.0,
+            ),
+            // An overhang leaning out 30° from upright, facing south and down: level across it and down it.
+            (
+                Vec3::X,
+                Vec3::new(0.0, -0.75f32.sqrt(), -0.5),
+                Vec3::new(0.0, -0.5, 0.75f32.sqrt()),
+                Coordinates::FacePlane,
+                |at, _| Vec2::new(at.x, -0.75f32.sqrt() * at.y - 0.5 * at.z) / 2.0,
+            ),
+            // Ground tilted 10° towards the east, nearly level: along x as it runs in the face, and z, as top-down.
+            (
+                Vec3::new(cosine, -sine, 0.0),
+                Vec3::Z,
+                Vec3::new(sine, cosine, 0.0),
+                Coordinates::FacePlane,
+                |at, _| {
+                    let (sine, cosine) = 10f32.to_radians().sin_cos();
+                    Vec2::new(cosine * at.x - sine * at.y, at.z) / 2.0
+                },
+            ),
+            // Tilted 20°, steep enough to stand upright on: level across it, northwards, and down its slope, east.
+            (
+                Vec3::Z,
+                Vec3::new(steep_cosine, -steep_sine, 0.0),
+                Vec3::new(steep_sine, steep_cosine, 0.0),
+                Coordinates::FacePlane,
+                |at, _| {
+                    let (sine, cosine) = 20f32.to_radians().sin_cos();
+                    Vec2::new(-at.z, cosine * at.x - sine * at.y) / 2.0
+                },
+            ),
+            // Top-down on a slope of 20°, by its x and z alone.
+            (
+                Vec3::Z,
+                Vec3::new(steep_cosine, -steep_sine, 0.0),
+                Vec3::new(steep_sine, steep_cosine, 0.0),
+                Coordinates::TopDown,
+                |at, _| Vec2::new(at.x, at.z) / 2.0,
             ),
             // By the mesh's own set, scaled and offset, or turned a quarter.
             (
@@ -307,7 +384,9 @@ fn each_coordinates_mode_lays_a_texture_where_its_points_say() {
                 seen(&device, &queue, &renderer, (&gpu, &batch), middle, normal);
             let mut checked = 0;
             for (index, pixel) in pixels.chunks(4).enumerate() {
+                // On the square's plane, which the eye looks straight at.
                 let at = under(view_projection, index);
+                let at = at - normal * (at - corner).dot(normal);
                 let along = Vec2::new((at - corner).dot(across), (at - corner).dot(down));
                 let uv = sampled(at, along);
                 let uv = Vec2::new(uv.x.rem_euclid(1.0), uv.y.rem_euclid(1.0));
@@ -404,6 +483,113 @@ fn a_normal_map_bends_each_face_s_normal_along_its_tangent_frame_from_derivative
             assert!(
                 (mean - 255.0 * lit).abs() < 6.0,
                 "{coordinates:?} facing {normal}, scaled {scale}: {mean}"
+            );
+        }
+        assert!(pollster::block_on(scope.pop()).is_none());
+    });
+}
+
+#[test]
+fn a_normal_map_s_green_leans_a_face_s_normal_down_its_texels_by_each_mode() {
+    test_gpu::with(|test_gpu::Gpu { device, queue, .. }| {
+        let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+        // Normals leaning along the texture's `v`, down its texels, 45°, as `tomori-texture-generator` makes a slope
+        // that rises up them.
+        let leaning = ktx2(1, 1, false, |_, _| [128, 218, 218, 255]);
+        let (library, assets) = library(&[&leaning]);
+        let mut renderer = Renderer::new(&device, &queue, wgpu::TextureFormat::Rgba8Unorm, 1);
+        renderer.expect_textures([(Map::Normal, assets[0].clone())]);
+        settle(&mut renderer, &device, &queue, &library);
+        let reference = TextureReference::new(Digest::of(&leaning), Vec4::ONE);
+        let set = |scale| Coordinates::Set {
+            set: 0,
+            transform: TextureTransform {
+                scale,
+                ..TextureTransform::default()
+            },
+        };
+        // Each square, along and down it as its set runs, facing its normal; how its normal map is laid; and the light,
+        // from along where `v` grows, so that the face is lit only if its normal leans that way, and as much as it does.
+        let cases = [
+            // The ground: `v` grows south by world z, by its plane and by its set, and north by its set mirrored.
+            (
+                Vec3::X,
+                Vec3::Z,
+                Vec3::Y,
+                Coordinates::TopDown,
+                Vec3::Z,
+                0.707,
+            ),
+            (
+                Vec3::X,
+                Vec3::Z,
+                Vec3::Y,
+                Coordinates::FacePlane,
+                Vec3::Z,
+                0.707,
+            ),
+            (Vec3::X, Vec3::Z, Vec3::Y, set(Vec2::ONE), Vec3::Z, 0.707),
+            (
+                Vec3::X,
+                Vec3::Z,
+                Vec3::Y,
+                set(Vec2::new(1.0, -1.0)),
+                Vec3::Z,
+                0.0,
+            ),
+            // Its set laid the other way round, `u` south and `v` east.
+            (Vec3::Z, Vec3::X, Vec3::Y, set(Vec2::ONE), Vec3::X, 0.707),
+            // A wall facing south: `v` grows down it by its plane, and by its set.
+            (
+                Vec3::X,
+                -Vec3::Y,
+                Vec3::Z,
+                Coordinates::FacePlane,
+                -Vec3::Y,
+                0.707,
+            ),
+            (Vec3::X, -Vec3::Y, Vec3::Z, set(Vec2::ONE), -Vec3::Y, 0.707),
+            // A ceiling: `v` grows north by its plane, and south by its set.
+            (
+                Vec3::X,
+                Vec3::Z,
+                -Vec3::Y,
+                Coordinates::FacePlane,
+                -Vec3::Z,
+                0.707,
+            ),
+            (Vec3::X, Vec3::Z, -Vec3::Y, set(Vec2::ONE), Vec3::Z, 0.707),
+        ];
+        for (across, down, normal, coordinates, light, lit) in cases {
+            renderer.set_lighting(
+                &queue,
+                &Lighting::new(light, Vec3::ONE, Vec3::ZERO, Vec3::ZERO),
+            );
+            let model = square(Vec3::ZERO, across, down, normal);
+            let mut gpu = renderer.upload(&device, &queue, &model);
+            let mut batch = renderer.batch(&device);
+            renderer.place(
+                &device,
+                &queue,
+                &gpu,
+                &mut batch,
+                &[Instance::new(model.clone())],
+            );
+            let laid = material(
+                Input::Constant(Vec4::ONE),
+                Input::texture(reference, coordinates, 1.0, 1.0),
+            );
+            renderer.set_material(&device, &queue, &mut gpu, 0, &laid, Tier::High);
+            let middle = (across + down) * 0.5;
+            let (pixels, _) = seen(&device, &queue, &renderer, (&gpu, &batch), middle, normal);
+            let mean = pixels
+                .chunks(4)
+                .map(|pixel| f32::from(pixel[0]))
+                .sum::<f32>()
+                / (SIZE * SIZE) as f32;
+            assert!(
+                (mean - 255.0 * lit).abs() < 6.0,
+                "{coordinates:?} facing {normal}, lit from {light}: {mean}"
             );
         }
         assert!(pollster::block_on(scope.pop()).is_none());
@@ -628,6 +814,118 @@ fn textures_are_loaded_into_their_map_s_array_as_they_arrive_one_a_frame() {
                 Vec3::Y,
             );
             assert!(pixels.chunks(4).all(|pixel| pixel[..3] == expected));
+        }
+        assert!(pollster::block_on(scope.pop()).is_none());
+    });
+}
+
+#[test]
+fn an_environment_s_textures_fill_at_most_the_layers_its_device_s_arrays_hold() {
+    test_gpu::with(|test_gpu::Gpu { device, queue, .. }| {
+        let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let limit = device.limits().max_texture_array_layers;
+        // One texture more than an array holds, each of its own texel.
+        let textures: Vec<Vec<u8>> = (0..=limit)
+            .map(|index| ktx2(1, 1, true, |_, _| [index as u8, (index >> 8) as u8, 0, 255]))
+            .collect();
+        let (library, assets) = library(&textures.iter().map(Vec::as_slice).collect::<Vec<_>>());
+        let mut renderer = Renderer::new(&device, &queue, wgpu::TextureFormat::Rgba8Unorm, 1);
+        renderer.expect_textures(assets.iter().map(|asset| (Map::Color, asset.clone())));
+        // Each loaded, one a frame, until the array is full, and the last refused.
+        let loaded = (0..=limit)
+            .filter(|_| renderer.poll_textures(&device, &queue, &library))
+            .count();
+        assert_eq!(loaded, limit as usize);
+        assert!(renderer.textures_settled());
+        let last = limit as usize;
+        assert_eq!(
+            renderer.resident(Digest::of(&textures[last - 1]), Map::Color),
+            Some(limit - 1)
+        );
+        assert_eq!(
+            renderer.resident(Digest::of(&textures[last]), Map::Color),
+            None
+        );
+        assert!(pollster::block_on(scope.pop()).is_none());
+    });
+}
+
+#[test]
+fn a_compressed_texture_is_loaded_into_its_array_with_each_of_its_levels_as_the_log_says() {
+    test_gpu::with(|test_gpu::Gpu { device, queue, .. }| {
+        assert!(
+            device
+                .features()
+                .contains(wgpu::Features::TEXTURE_COMPRESSION_BC),
+            "the test device samples BC7, as lavapipe and desktop GPUs do"
+        );
+        let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+        // BC7 in sRGB, 8×8, red at each of its levels, the last two smaller than a block, each one block of 16 bytes.
+        let block = bc7([255, 0, 0, 255]);
+        let levels = [
+            block.repeat(4),
+            block.to_vec(),
+            block.to_vec(),
+            block.to_vec(),
+        ];
+        // VK_FORMAT_BC7_SRGB_BLOCK.
+        let red = container(146, 8, 8, &levels);
+        let (library, assets) = library(&[&red]);
+        let decoded = textures::decode(&red, device.features()).unwrap();
+        assert_eq!(
+            loaded(
+                &assets[0],
+                &decoded,
+                Layer {
+                    map: Map::Color,
+                    index: 0
+                }
+            ),
+            format!(
+                "Uploaded a texture of BC7 in sRGB, 8×8, 4 mip levels, 112 bytes, texture {} into layer 0 of the \
+                 environment's colour textures",
+                assets[0].path()
+            )
+        );
+        let mut renderer = Renderer::new(&device, &queue, wgpu::TextureFormat::Rgba8Unorm, 1);
+        renderer.set_lighting(&queue, &even());
+        renderer.expect_textures([(Map::Color, assets[0].clone())]);
+        settle(&mut renderer, &device, &queue, &library);
+        let model = square(Vec3::ZERO, Vec3::X, Vec3::Z, Vec3::Y);
+        let mut gpu = renderer.upload(&device, &queue, &model);
+        let mut batch = renderer.batch(&device);
+        renderer.place(
+            &device,
+            &queue,
+            &gpu,
+            &mut batch,
+            &[Instance::new(model.clone())],
+        );
+        // Read from its largest level, a metre a tile, and from its smallest, a hundredth.
+        for metres in [1.0, 0.01] {
+            let laid = material(
+                Input::texture(
+                    TextureReference::new(Digest::of(&red), Vec4::ONE),
+                    Coordinates::TopDown,
+                    metres,
+                    Vec4::ONE,
+                ),
+                Input::Constant(1.0),
+            );
+            renderer.set_material(&device, &queue, &mut gpu, 0, &laid, Tier::High);
+            let (pixels, _) = seen(
+                &device,
+                &queue,
+                &renderer,
+                (&gpu, &batch),
+                Vec3::new(0.5, 0.0, 0.5),
+                Vec3::Y,
+            );
+            assert!(
+                pixels.chunks(4).all(|pixel| pixel[..3] == [255, 0, 0]),
+                "{metres} m a tile: {:?}",
+                &pixels[..4]
+            );
         }
         assert!(pollster::block_on(scope.pop()).is_none());
     });

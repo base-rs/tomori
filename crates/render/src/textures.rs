@@ -366,7 +366,7 @@ pub fn upload(device: &wgpu::Device, queue: &wgpu::Queue, decoded: &Decoded) -> 
 }
 
 /// What the log says of `decoded` as it is uploaded: its format, its size, its levels and its bytes.
-fn uploaded(decoded: &Decoded) -> String {
+pub(crate) fn uploaded(decoded: &Decoded) -> String {
     let (block_width, block_height) = decoded.format.block_dimensions();
     let kind = match decoded.format {
         wgpu::TextureFormat::Astc { .. } => format!("ASTC {block_width}×{block_height}"),
