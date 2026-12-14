@@ -12,7 +12,7 @@ use crate::{Aabb, Item, Layer, Light, Mobility, World};
 #[test]
 fn a_material_is_one_white_rough_layer_opaque_and_hazed_until_said_otherwise() {
     let stylised = Material::new(Shading::Stylised);
-    assert_eq!(stylised.surface, Surface::Single(material::Layer::DEFAULT));
+    assert_eq!(stylised.surface, Surface::single(material::Layer::DEFAULT));
     assert_eq!(Surface::default(), stylised.surface);
     let layer = stylised.layer();
     assert_eq!(layer.base_color, Input::Constant(Vec4::ONE));
@@ -62,7 +62,7 @@ fn a_material_is_one_white_rough_layer_opaque_and_hazed_until_said_otherwise() {
         ]],
     };
     let painted = Material::new(Shading::Custom(1))
-        .with_surface(Surface::Single(textured))
+        .with_surface(Surface::single(textured))
         .with_base_color(Vec4::new(0.5, 0.25, 0.125, 0.75))
         .with_emissive(Vec3::new(1.0, 0.5, 0.0))
         .with_unique(unique.clone())
@@ -83,7 +83,7 @@ fn a_material_is_one_white_rough_layer_opaque_and_hazed_until_said_otherwise() {
         painted,
         Material {
             shading: Shading::Custom(1),
-            surface: Surface::Single(expected),
+            surface: Surface::single(expected),
             unique: Some(unique),
             glow: 0.3,
             alpha: Alpha::Blend,
@@ -92,8 +92,27 @@ fn a_material_is_one_white_rough_layer_opaque_and_hazed_until_said_otherwise() {
         }
     );
     assert_eq!(painted.layer().base_color.read().unwrap().texture, grain);
+    assert_eq!(
+        painted.layer().base_color.factor(),
+        Vec4::new(0.5, 0.25, 0.125, 0.75)
+    );
     assert_eq!(painted.layer().emissive.read(), None);
     assert_eq!(painted.layer().emissive.factor(), Vec3::new(1.0, 0.5, 0.0));
+    // Whatever it is, an input's factor is read and changed alike.
+    let reference = TextureReference::new(Digest::of(b"height"), Vec4::splat(0.5));
+    for input in [
+        Input::Constant(0.25f32),
+        Input::texture(reference, Coordinates::FacePlane, 1.0, 0.25),
+        Input::Procedural {
+            function: Function::Ripples,
+            parameters: Vec4::ONE,
+            factor: 0.25,
+        },
+    ] {
+        assert_eq!(input.factor(), 0.25);
+        assert_eq!(input.with_factor(0.5).factor(), 0.5);
+        assert_eq!(input.read().is_some(), matches!(input, Input::Texture(_)));
+    }
 }
 
 #[test]

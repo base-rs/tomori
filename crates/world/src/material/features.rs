@@ -96,41 +96,37 @@ pub struct Variant {
     pub procedural: Functions,
 }
 
-/// Write `label` and the names in `names` that are set, separated by commas, if any are.
-fn named<const N: usize>(
-    formatter: &mut std::fmt::Formatter<'_>,
-    label: &str,
-    names: [(bool, &str); N],
-) -> std::fmt::Result {
-    let mut set = names.iter().filter(|(on, _)| *on).map(|(_, name)| *name);
-    if let Some(first) = set.next() {
-        write!(formatter, "; {label} {first}")?;
-        for name in set {
-            write!(formatter, ", {name}")?;
-        }
+/// `label` and the names in `names` that are set, after a semicolon, separated by commas, if any are; or nothing.
+fn named<const N: usize>(label: &str, names: [(bool, &str); N]) -> String {
+    let set: Vec<&str> = names
+        .iter()
+        .filter(|(on, _)| *on)
+        .map(|(_, name)| *name)
+        .collect();
+    if set.is_empty() {
+        String::new()
+    } else {
+        format!("; {label} {}", set.join(", "))
     }
-    Ok(())
 }
 
 /// Briefly, as the census lists it: its shading model, alpha and flags, its layers, and only what it samples, reads by
 /// and computes.
 impl std::fmt::Display for Variant {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(formatter, "{:?}, {:?}", self.shading, self.alpha)?;
+        let mut text = format!("{:?}, {:?}", self.shading, self.alpha);
         if self.hazed {
-            write!(formatter, ", hazed")?;
+            text.push_str(", hazed");
         }
         if self.lamps {
-            write!(formatter, ", lamps")?;
+            text.push_str(", lamps");
         }
-        write!(
-            formatter,
+        text.push_str(&format!(
             "; {} layers, {} sampled",
             self.layers, self.sampled
-        )?;
+        ));
         let maps = &self.maps;
-        named(
-            formatter,
+        text.push_str(&named(
             "maps",
             [
                 (maps.base_color, "base colour"),
@@ -142,11 +138,10 @@ impl std::fmt::Display for Variant {
                 (maps.emissive, "emissive"),
                 (maps.height, "height"),
             ],
-        )?;
+        ));
         let modes = &self.modes;
         let set = |set: u8| modes.sets & (1 << set) != 0;
-        named(
-            formatter,
+        text.push_str(&named(
             "by",
             [
                 (set(0), "set 0"),
@@ -159,39 +154,37 @@ impl std::fmt::Display for Variant {
                 (modes.triplanar, "triplanar"),
                 (modes.solid, "solid"),
             ],
-        )?;
+        ));
         let weights = &self.weights;
-        named(
-            formatter,
+        text.push_str(&named(
             "weighed by",
             [
                 (weights.vertex, "vertex"),
                 (weights.unique, "unique"),
                 (weights.rules, "rules"),
             ],
-        )?;
-        named(
-            formatter,
+        ));
+        text.push_str(&named(
             "with",
             [
                 (self.height_transition, "height transitions"),
                 (self.stochastic, "stochastic tiling"),
                 (self.unique > 0, "a unique texture"),
             ],
-        )?;
+        ));
         if self.unique > 0 {
-            write!(formatter, " of {} reads", self.unique)?;
+            text.push_str(&format!(" of {} reads", self.unique));
         }
         let procedural = &self.procedural;
-        named(
-            formatter,
+        text.push_str(&named(
             "computing",
             [
                 (procedural.ripples, "ripples"),
                 (procedural.wetness, "wetness"),
                 (procedural.noise, "noise"),
             ],
-        )
+        ));
+        formatter.write_str(&text)
     }
 }
 

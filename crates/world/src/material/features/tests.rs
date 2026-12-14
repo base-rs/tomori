@@ -97,7 +97,7 @@ fn low_samples_no_layer_high_its_main_maps_and_ultra_all_of_them() {
             1.0,
             Vec3::ONE,
         ));
-    let bark = Material::new(Shading::Stylised).with_surface(Surface::Single(layer));
+    let bark = Material::new(Shading::Stylised).with_surface(Surface::single(layer));
     let low = bark.features(Tier::Low);
     assert_eq!((low.reads, low.variant.sampled), (0, 0));
     assert_eq!(low.variant.maps, Maps::default());
@@ -128,7 +128,7 @@ fn low_samples_no_layer_high_its_main_maps_and_ultra_all_of_them() {
     assert!(ultra.variant.modes.face_plane);
     // A height of its own is one more read, in Ultra alone.
     layer.height = Input::texture(texture("bark height"), Coordinates::TopDown, 2.0, 1.0);
-    let bark = bark.with_surface(Surface::Single(layer));
+    let bark = bark.with_surface(Surface::single(layer));
     assert_eq!(bark.features(Tier::High).reads, 3);
     let ultra = bark.features(Tier::Ultra);
     assert_eq!(ultra.reads, 5);
@@ -143,7 +143,7 @@ fn low_samples_no_layer_high_its_main_maps_and_ultra_all_of_them() {
         1.0,
         Vec4::ONE,
     );
-    let decal = bark.with_surface(Surface::Single(layer));
+    let decal = bark.with_surface(Surface::single(layer));
     assert_eq!(decal.features(Tier::High).variant.modes.sets, 0b1000_0001);
 }
 
@@ -161,7 +161,7 @@ fn triplanar_and_stochastic_reads_cost_three_each_in_ultra_and_one_below() {
             factor: Vec4::ONE,
         });
         Material::new(Shading::Stylised)
-            .with_surface(Surface::Single(Layer::DEFAULT.with_base_color(base_color)))
+            .with_surface(Surface::single(Layer::DEFAULT.with_base_color(base_color)))
     };
     let triplanar = Coordinates::Triplanar { sharpness: 4.0 };
     // High draws triplanar as each face's plane, and tiles plainly.
@@ -199,7 +199,7 @@ fn each_tier_computes_the_functions_it_affords_and_draws_the_factor_of_the_rest(
         parameters: Vec4::ONE,
         factor: Vec3::ZERO,
     };
-    let water = Material::new(Shading::Custom(2)).with_surface(Surface::Single(
+    let water = Material::new(Shading::Custom(2)).with_surface(Surface::single(
         Layer::DEFAULT
             .with_emissive(procedural(Function::Ripples))
             .with_occlusion_roughness_metalness(procedural(Function::Wetness))
@@ -230,6 +230,16 @@ fn each_tier_computes_the_functions_it_affords_and_draws_the_factor_of_the_rest(
     for tier in Tier::ALL {
         assert_eq!(water.features(tier).reads, 0);
     }
+    // Its colour too, by noise, in Ultra alone.
+    let veined = Material::new(Shading::Stylised).with_surface(Surface::single(
+        Layer::DEFAULT.with_base_color(Input::Procedural {
+            function: Function::Noise,
+            parameters: Vec4::ONE,
+            factor: Vec4::ONE,
+        }),
+    ));
+    assert!(!veined.features(Tier::High).variant.procedural.noise);
+    assert!(veined.features(Tier::Ultra).variant.procedural.noise);
 }
 
 #[test]

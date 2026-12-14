@@ -276,9 +276,10 @@ fn what_fits_in_a_chunk_is_skinned_or_has_no_size_is_kept_whole() {
     let skinned = &arm.meshes[0].primitives[0];
     assert_eq!(skinned.chunks(0.5), vec![skinned.clone()]);
     // A strip 20 m long and 2 m deep is cut along its length alone, into three cells of 6.7 m, each chunk as deep as
-    // the strip, without the texture coordinates it has none of.
+    // the strip, without the second set of texture coordinates and the tangents it has none of.
     let mut strip = ground(20, 2, 1.0);
-    strip.texture_coordinates.clear();
+    strip.texture_coordinates[1].clear();
+    strip.tangents.clear();
     let chunks = strip.chunks(8.0);
     assert_eq!(chunks.len(), 3);
     for chunk in &chunks {
@@ -287,9 +288,9 @@ fn what_fits_in_a_chunk_is_skinned_or_has_no_size_is_kept_whole() {
             high.x - low.x <= 8.0 + 1e-4 && high.z - low.z == 2.0,
             "{low} {high}"
         );
-        assert!(
-            chunk.texture_coordinates.is_empty() && chunk.normals.len() == chunk.positions.len()
-        );
+        assert!(chunk.texture_coordinate_set(1).is_empty() && chunk.tangents.is_empty());
+        assert_eq!(chunk.texture_coordinate_set(0).len(), chunk.positions.len());
+        assert_eq!(chunk.normals.len(), chunk.positions.len());
     }
     assert_eq!(
         chunks

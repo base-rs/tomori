@@ -141,30 +141,29 @@ impl Census {
 /// it, and each material that drops layers.
 impl fmt::Display for Census {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut text = String::new();
         for census in &self.tiers {
-            writeln!(
-                formatter,
-                "{}: {} variants, of {}; at most {} reads a pixel, of {}",
+            text.push_str(&format!(
+                "{}: {} variants, of {}; at most {} reads a pixel, of {}\n",
                 census.tier,
                 census.variants.len(),
                 census.budget.variants,
                 census.most_reads(),
                 census.budget.reads
-            )?;
+            ));
             for (variant, count) in &census.variants {
-                writeln!(formatter, "  {count} × {variant}")?;
+                text.push_str(&format!("  {count} × {variant}\n"));
             }
             for (material, dropped) in census.dropped.iter().enumerate() {
                 if *dropped > 0 {
-                    writeln!(
-                        formatter,
-                        "  material {material} drops {dropped} past {} layers",
+                    text.push_str(&format!(
+                        "  material {material} drops {dropped} past {} layers\n",
                         census.budget.layers
-                    )?;
+                    ));
                 }
             }
         }
-        Ok(())
+        formatter.write_str(&text)
     }
 }
 

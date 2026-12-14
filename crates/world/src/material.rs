@@ -328,7 +328,8 @@ pub enum Transition {
 /// dropping the faintest.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Surface {
-    Single(Layer),
+    /// One layer, boxed, so that a surface is as small as a list of them.
+    Single(Box<Layer>),
     Layered {
         layers: Vec<Layer>,
         weights: WeightSource,
@@ -337,10 +338,15 @@ pub enum Surface {
 }
 
 impl Surface {
+    /// The surface of `layer` alone.
+    pub fn single(layer: Layer) -> Self {
+        Surface::Single(Box::new(layer))
+    }
+
     /// Its layers, the most prominent first.
     pub fn layers(&self) -> &[Layer] {
         match self {
-            Surface::Single(layer) => std::slice::from_ref(layer),
+            Surface::Single(layer) => std::slice::from_ref(&**layer),
             Surface::Layered { layers, .. } => layers,
         }
     }
@@ -348,7 +354,7 @@ impl Surface {
     /// Its layers, to change them.
     pub fn layers_mut(&mut self) -> &mut [Layer] {
         match self {
-            Surface::Single(layer) => std::slice::from_mut(layer),
+            Surface::Single(layer) => std::slice::from_mut(&mut **layer),
             Surface::Layered { layers, .. } => layers,
         }
     }
@@ -356,7 +362,7 @@ impl Surface {
 
 impl Default for Surface {
     fn default() -> Self {
-        Surface::Single(Layer::DEFAULT)
+        Surface::single(Layer::DEFAULT)
     }
 }
 

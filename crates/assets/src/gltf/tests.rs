@@ -465,6 +465,10 @@ fn a_broken_or_hostile_file_is_refused_with_what_is_wrong() {
         glb.json["meshes"][0]["primitives"][0]["attributes"]["_LAYER_WEIGHTS_0"] = json!(integers);
     });
     invalid(|glb| {
+        let pairs = glb.floats(&[0.0; 6], "VEC2", 2);
+        glb.json["meshes"][0]["primitives"][0]["attributes"]["_LAYER_WEIGHTS_0"] = json!(pairs);
+    });
+    invalid(|glb| {
         let integers = glb.accessor(&[0; 12], 5121, 3, "VEC4", true);
         glb.json["meshes"][0]["primitives"][0]["attributes"]["TANGENT"] = json!(integers);
     });
@@ -608,7 +612,8 @@ fn scrambled_files_never_panic() {
 
 #[test]
 fn what_else_gltf_allows_is_read_too() {
-    // 32-bit indices, signed byte rotations, colours with alpha, a JPEG texture, and a primitive with positions alone.
+    // 32-bit indices, signed byte rotations, colours with alpha, weights in whole bytes, a JPEG texture, and a
+    // primitive with positions alone.
     let mut glb = Glb::arm();
     let indices: Vec<u8> = [0u32, 1, 2].iter().flat_map(|v| v.to_le_bytes()).collect();
     let indices = glb.accessor(&indices, 5125, 3, "SCALAR", false);
@@ -627,9 +632,18 @@ fn what_else_gltf_allows_is_read_too() {
         )
         .unwrap();
     let jpeg = glb.view(&jpeg);
+    // Weights as whole bytes, not normalized, which are read as they are and then made to sum to one.
+    let weights = glb.accessor(
+        &[2, 0, 0, 0, 1, 3, 0, 0, 0, 0, 0, 4],
+        5121,
+        3,
+        "VEC4",
+        false,
+    );
     let primitive = &mut glb.json["meshes"][0]["primitives"][0];
     primitive["indices"] = json!(indices);
     primitive["attributes"]["COLOR_0"] = json!(colors);
+    primitive["attributes"]["WEIGHTS_0"] = json!(weights);
     let bare = json!({"attributes": {"POSITION": primitive["attributes"]["POSITION"].clone()}});
     glb.json["meshes"][0]["primitives"] =
         json!([glb.json["meshes"][0]["primitives"][0].clone(), bare]);
@@ -639,6 +653,9 @@ fn what_else_gltf_allows_is_read_too() {
     let primitives = &model.meshes[0].primitives;
     assert_eq!(primitives[0].indices, [0, 1, 2]);
     assert_eq!(primitives[0].colors[0].w, 0.5);
+    assert_eq!(primitives[0].weights[0][0], 1.0);
+    assert_eq!(primitives[0].weights[1][..2], [0.25, 0.75]);
+    assert_eq!(primitives[0].weights[2][3], 1.0);
     assert!(
         primitives[1].normals.is_empty()
             && primitives[1].texture_coordinates.is_empty()
