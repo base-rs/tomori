@@ -1,4 +1,4 @@
-# `tomori-texture-gen`
+# `tomori-texture-generator`
 
 [Tomori](https://github.com/base-rs/tomori)'s tiling surface textures, generated in code from a seed: earth, stone and bark, each a base colour and a tangent-space normal map, seamless, with every mip level down to one texel made in linear light, compressed to ASTC's 4×4 blocks, which the Quest's GPU samples, and to BC7, which desktop GPUs sample, each written as KTX2.
 
@@ -7,16 +7,16 @@ Everything is made from integer hashes and arithmetic, never the platform's tran
 ## Usage
 
 ```sh
-cargo add tomori-texture-gen
+cargo add tomori-texture-generator
 ```
 
 ```rust
-use tomori_texture_gen::{Format, Recipe, Surface};
+use tomori_texture_generator::{Format, Recipe, Surface};
 
 let earth = Recipe::new(Surface::Earth, 64, 1).generate();
 let quest = earth.color.ktx2(Format::Astc, true);
 let desktop = earth.normal.ktx2(Format::Bc7, false);
-assert!(quest.starts_with(&tomori_texture_gen::KTX2) && desktop.len() > 64 * 64);
+assert!(quest.starts_with(&tomori_texture_generator::KTX2) && desktop.len() > 64 * 64);
 // The mean of its base colour, linear, which a renderer can draw in its place.
 assert!(earth.flat.iter().all(|channel| *channel > 0.0));
 ```

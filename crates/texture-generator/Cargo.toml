@@ -1,5 +1,5 @@
 [package]
-name = "tomori-texture-gen"
+name = "tomori-texture-generator"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

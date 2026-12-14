@@ -4568,7 +4568,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "tomori-texture-gen"
+name = "tomori-texture-generator"
 version = "0.2.0"
 dependencies = [
  "astc-decode",

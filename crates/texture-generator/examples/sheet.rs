@@ -3,10 +3,10 @@
 
 //! Generate each surface, say how long it took and how large each format is, and write its base colour and normal map,
 //! each tiled two by two so that any edge would show, as PNGs into the folder given, or the current one:
-//! `cargo run --release -p tomori-texture-gen --example sheet -- FOLDER [SIZE]`.
+//! `cargo run --release -p tomori-texture-generator --example sheet -- FOLDER [SIZE]`.
 use std::time::Instant;
 
-use tomori_texture_gen::{Chain, Format, Recipe, Surface};
+use tomori_texture_generator::{Chain, Format, Recipe, Surface};
 
 fn tiled(chain: &Chain, path: &std::path::Path) {
     let (width, height) = (chain.width, chain.height);

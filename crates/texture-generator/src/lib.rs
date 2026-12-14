@@ -9,12 +9,12 @@
 //! in code and checked against it.
 //!
 //! ```
-//! use tomori_texture_gen::{Format, Recipe, Surface};
+//! use tomori_texture_generator::{Format, Recipe, Surface};
 //!
 //! let set = Recipe::new(Surface::Earth, 16, 7).generate();
 //! assert_eq!(set.color.levels.len(), 5);
 //! let ktx2 = set.color.ktx2(Format::Astc, true);
-//! assert!(ktx2.starts_with(&tomori_texture_gen::KTX2));
+//! assert!(ktx2.starts_with(&tomori_texture_generator::KTX2));
 //! ```
 //!
 //! An environment's server generates its own and serves them by digest, from Tomori's content store. See Tomori's
