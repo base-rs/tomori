@@ -1,22 +1,37 @@
 // Released under the MIT License.
 // Copyright, 2026, by Samuel Williams.
 
-//! Drawing models with wgpu: a [`Renderer`] uploads each model once, as a [`GpuModel`], and draws a [`Batch`] of its
-//! instances in an eye's pass, one draw for every instance of each primitive, skinned on the GPU from each instance's
-//! joint matrices, which a storage buffer holds, or placed by its node's matrix, lit by the scenery's [`Lighting`].
+//! The material pipeline: models drawn with wgpu as the render world's materials say. A [`Renderer`] uploads each model
+//! once, as a [`GpuModel`], its vertices in streams, and draws a [`Batch`] of its instances in an eye's pass, one draw
+//! for every instance of each primitive, skinned on the GPU from each instance's joint matrices, which a storage buffer
+//! holds, or placed by its node's matrix, lit by the scenery's [`Lighting`].
+//!
+//! Each material is drawn by a shader variant, a [`Shader`], which [`Renderer::set_material`] chooses by what its tier
+//! samples of it, `tomori_world::Material::features`: the model's own texture, and its layer's base colour and normal
+//! map, each from the environment's texture arrays and laid by its own coordinates, a mesh's set, top-down or each
+//! face's plane ([`Mode`]), a normal map along a tangent frame from screen-space derivatives; and, where its tier samples
+//! none of a texture or it has not arrived, its mean. Every variant a scenery's materials need is compiled as it loads,
+//! [`Renderer::compile`], through the device's [`PipelineCache`] where it has one, and every material's parameters are
+//! in one storage buffer.
 //!
 //! Once a frame, [`Renderer::cull`] keeps only the instances of each primitive that the eyes' frustum may see, and a
 //! closed primitive, [`Primitive::closed`](tomori_assets::Primitive::closed), is drawn without its back faces; and
 //! [`Renderer::light`] lists the few lamps that light each piece, as a render world assigns them, which its pixels then
-//! add up, rather than every lamp. See `design/rendering.md`.
+//! add up, rather than every lamp. See `design/rendering.md` and `docs/proposals/material-model.md`.
+use std::collections::HashMap;
 use std::ops::Range;
+use std::sync::Arc;
 
 use bytemuck::{Pod, Zeroable};
-use glam::{Mat4, Vec3, Vec4};
+use glam::{Mat4, Vec2, Vec3, Vec4};
+use tomori_assets::bounds::{self, Aabb, Extent, Frustum, Tally};
+use tomori_assets::{AssetRef, Digest, INFLUENCES, Instance, Library, Model, Texture};
+use tomori_world::material::{Coordinates, Input, TextureInput};
+use tomori_world::{Material, Tier};
 use wgpu::util::DeviceExt;
 
-use tomori_assets::bounds::{self, Aabb, Extent, Frustum, Tally};
-use tomori_assets::{INFLUENCES, Instance, Material, Model, Texture};
+use crate::pipeline_cache::PipelineCache;
+use crate::textures::{self, Decoded, Resident};
 
 /// The most lamps a scenery's [`Lighting`] holds.
 pub const LAMPS: usize = 64;
@@ -200,28 +215,252 @@ impl From<&Lighting> for LightingUniform {
     }
 }
 
-#[repr(C)]
-#[derive(Clone, Copy, PartialEq, Pod, Zeroable)]
-struct MaterialUniform {
-    base_color: [f32; 4],
-    emissive: [f32; 4],
+/// Which of a layer's textures one is, and so which of the environment's texture arrays holds it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Map {
+    /// A base colour, in sRGB, its alpha its height.
+    Color,
+    /// A tangent-space normal map, linear, its `x` along `u`, across its texels, and its `y` along `v`, down them.
+    Normal,
 }
 
-impl From<&Material> for MaterialUniform {
-    /// Its base colour, and its emission with whether it is masked.
-    fn from(material: &Material) -> Self {
+impl Map {
+    fn index(self) -> usize {
+        match self {
+            Map::Color => 0,
+            Map::Normal => 1,
+        }
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Map::Color => "colour",
+            Map::Normal => "normal",
+        }
+    }
+}
+
+/// The coordinates a variant reads a texture by.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Mode {
+    /// A mesh's own texture coordinate set, the one the material names, as its texture transform changes it.
+    Set,
+    /// World x and z, as the ground is laid, continuous over faces and chunks.
+    TopDown,
+    /// Each face's own plane, level across it and down it, so that what is laid on it stands upright; or, on a face
+    /// facing nearly straight up or down, along x and z.
+    FacePlane,
+}
+
+impl Mode {
+    /// The mode `coordinates` are drawn by: triplanar coordinates as each face's plane, and solid ones by none, as no
+    /// texture is read by them yet.
+    fn of(coordinates: Coordinates) -> Option<Self> {
+        match coordinates {
+            Coordinates::Set { .. } => Some(Mode::Set),
+            Coordinates::TopDown => Some(Mode::TopDown),
+            Coordinates::FacePlane | Coordinates::Triplanar { .. } => Some(Mode::FacePlane),
+            Coordinates::Solid => None,
+        }
+    }
+
+    /// As the shader's overrides number it, none 0.
+    fn number(mode: Option<Self>) -> f64 {
+        match mode {
+            None => 0.0,
+            Some(Mode::Set) => 1.0,
+            Some(Mode::TopDown) => 2.0,
+            Some(Mode::FacePlane) => 3.0,
+        }
+    }
+}
+
+/// A shader variant of the material pipeline: what its pixels sample, each texture by its coordinates, drawing the rest
+/// by its material's factors and its textures' means. A pipeline is a variant with a primitive's vertex streams, its
+/// sides and whether it is cut off by the reveal sphere.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Shader {
+    /// The model's own texture, by its first texture coordinate set, as a glTF's base colour texture.
+    pub own: bool,
+    /// Its layer's base colour texture.
+    pub color: Option<Mode>,
+    /// Its layer's normal map.
+    pub normal: Option<Mode>,
+    /// Whether its normal map is read where its base colour is, by the same coordinates, so that they are found once.
+    pub shared: bool,
+}
+
+impl Shader {
+    /// Whether it reads a mesh's texture coordinate sets, its surface stream.
+    fn reads_sets(self) -> bool {
+        self.own || self.color == Some(Mode::Set) || self.normal == Some(Mode::Set)
+    }
+
+    /// As it draws a primitive with the texture coordinate sets `sets`, set `n` by bit `n`, its textures read by set
+    /// `read`, colour then normal: a set the primitive lacks read by each face's plane instead, the fallback for
+    /// geometry without coordinates.
+    fn for_sets(self, sets: u8, read: [u8; 2]) -> Self {
+        let laid = |mode: Option<Mode>, set: u8| match mode {
+            Some(Mode::Set) if sets & (1 << set) == 0 => Some(Mode::FacePlane),
+            mode => mode,
+        };
+        Self {
+            color: laid(self.color, read[0]),
+            normal: laid(self.normal, read[1]),
+            ..self
+        }
+    }
+}
+
+/// A pipeline of the material pipeline: its variant, whether it reads the skin stream, whether it draws without back
+/// faces, and whether it is cut off by the reveal sphere.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+struct Key {
+    shader: Shader,
+    skinned: bool,
+    closed: bool,
+    revealed: bool,
+}
+
+/// A material's parameters, as the shader reads them from the environment's storage buffer.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
+struct Parameters {
+    /// Linear RGBA: its base colour's factor where its texture is sampled, or the factor times the texture's mean.
+    base_color: [f32; 4],
+    /// Its light, and whether it is cut out below half alpha.
+    emissive: [f32; 4],
+    /// How its base colour texture is read: its layer, its set, tiles a metre and variation, its set's transform and
+    /// offset.
+    color: [[f32; 4]; 3],
+    /// How its normal map is read, the same, with the map's scale beside its offset.
+    normal: [[f32; 4]; 3],
+}
+
+/// How a texture input is read, as nothing reads it.
+const UNREAD: [[f32; 4]; 3] = [[0.0; 4], [1.0, 0.0, 0.0, 1.0], [0.0; 4]];
+
+impl Parameters {
+    /// White, giving off no light, reading no texture.
+    const PLAIN: Self = Self {
+        base_color: [1.0; 4],
+        emissive: [0.0; 4],
+        color: UNREAD,
+        normal: UNREAD,
+    };
+
+    /// A model's own material: its base colour, and its emission with whether it is masked.
+    fn own(material: &tomori_assets::Material) -> Self {
         Self {
             base_color: material.base_color.to_array(),
             emissive: material
                 .emissive
                 .extend(f32::from(u8::from(material.masked)))
                 .to_array(),
+            ..Self::PLAIN
         }
     }
 }
 
-/// One piece as its shader reads it: where its node is; where its joint matrices begin and whether it is skinned; and
-/// its lamps, as [`lamps`] packs them, or every lamp, [`EVERY_LAMP`].
+/// How `texture`, in its array's layer `layer`, is read: its layer, its set, how many tiles a metre and its variation,
+/// a turn of each piece's 1 and a shift of each piece's 2; its set's transform, as a matrix by its columns; and its
+/// offset. A set's coordinates are scaled by its transform, and, were a primitive to lack the set, laid on each face's
+/// plane at its scale's tiles a metre; the others' by their metres a tile.
+fn read<T>(texture: &TextureInput<T>, layer: u32) -> [[f32; 4]; 3] {
+    let variation =
+        f32::from(u8::from(texture.variation.turn) | u8::from(texture.variation.shift) << 1);
+    match texture.coordinates {
+        Coordinates::Set { set, transform } => {
+            let (sin, cos) = transform.rotation.sin_cos();
+            let scale = transform.scale;
+            [
+                [layer as f32, f32::from(set), scale.x, variation],
+                [cos * scale.x, sin * scale.x, -sin * scale.y, cos * scale.y],
+                [transform.offset.x, transform.offset.y, 0.0, 0.0],
+            ]
+        }
+        _ => [
+            [layer as f32, 0.0, 1.0 / texture.scale.max(1e-3), variation],
+            [1.0, 0.0, 0.0, 1.0],
+            [0.0; 4],
+        ],
+    }
+}
+
+/// How `input` is read, if `wanted`, by its tier, and its texture has arrived, as `resident` finds it in `map`'s array:
+/// by which coordinates, and its layer.
+fn sampled<T>(
+    input: &TextureInput<T>,
+    map: Map,
+    wanted: bool,
+    resident: &impl Fn(Digest, Map) -> Option<u32>,
+) -> Option<(Mode, u32)> {
+    let mode = Mode::of(input.coordinates).filter(|_| wanted)?;
+    Some((mode, resident(input.texture.digest, map)?))
+}
+
+/// The set `input` is read by, if by a set, or the first.
+fn set_of<T>(input: &TextureInput<T>) -> u8 {
+    match input.coordinates {
+        Coordinates::Set { set, .. } => set,
+        _ => 0,
+    }
+}
+
+/// What a material is drawn with in `tier`, its textures' layers found by `resident`: its parameters, the variant that
+/// draws it, and the sets its base colour and normal map are read by; or none if the material pipeline does not draw
+/// it. A texture its tier does not sample, or that has not arrived, is drawn by its mean times its factor.
+fn chosen(
+    material: &Material,
+    tier: Tier,
+    own: bool,
+    resident: impl Fn(Digest, Map) -> Option<u32>,
+) -> Option<(Parameters, Shader, [u8; 2])> {
+    let drawn = crate::materials::model(material)?;
+    let maps = material.features(tier).variant.maps;
+    let layer = material.layer();
+    let mut parameters = Parameters::own(&drawn);
+    let mut shader = Shader {
+        own,
+        ..Shader::default()
+    };
+    let mut sets = [0; 2];
+    if let Input::Texture(input) = &layer.base_color {
+        match sampled(input, Map::Color, maps.base_color, &resident) {
+            Some((mode, layer)) => {
+                shader.color = Some(mode);
+                parameters.color = read(input, layer);
+                sets[0] = set_of(input);
+            }
+            None => {
+                parameters.base_color =
+                    (Vec4::from(parameters.base_color) * input.texture.mean).to_array();
+            }
+        }
+    }
+    if let Input::Texture(input) = &layer.normal
+        && let Some((mode, layer)) = sampled(input, Map::Normal, maps.normal, &resident)
+    {
+        shader.normal = Some(mode);
+        parameters.normal = read(input, layer);
+        parameters.normal[2][2] = input.factor;
+        sets[1] = set_of(input);
+    }
+    // Read by the same coordinates, of the same set, scale, variation and transform, they are found once.
+    let laid_alike = |read: [[f32; 4]; 3]| {
+        (
+            read[0][1], read[0][2], read[0][3], read[1], read[2][0], read[2][1],
+        )
+    };
+    shader.shared = shader.color.is_some()
+        && shader.color == shader.normal
+        && laid_alike(parameters.color) == laid_alike(parameters.normal);
+    Some((parameters, shader, sets))
+}
+
+/// One piece as its shader reads it: where its node is; where its joint matrices begin, whether it is skinned, a number
+/// of its own which turns and shifts what is laid on it, and its material, by its place in the environment's buffer;
+/// and its lamps, as [`lamps`] packs them, or every lamp, [`EVERY_LAMP`].
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 struct Placed {
@@ -230,19 +469,44 @@ struct Placed {
     lamps: [u32; 4],
 }
 
+/// A number of its own for the piece of instance `instance` drawing primitive `primitive`, the same each time it is
+/// placed, which turns and shifts the textures laid on it where its material says.
+fn seed(instance: usize, primitive: usize) -> u32 {
+    let mut hash =
+        (instance as u32).wrapping_mul(0x9e37_79b9) ^ (primitive as u32).wrapping_mul(0x85eb_ca6b);
+    hash ^= hash >> 15;
+    hash = hash.wrapping_mul(0x2c1b_3c6d);
+    hash ^ hash >> 12
+}
+
+/// A vertex's shading stream: its normal and its colour.
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
-struct Vertex {
-    position: [f32; 3],
+struct Shading {
     normal: [f32; 3],
-    uv: [f32; 2],
     color: [f32; 4],
+}
+
+/// A vertex's skin stream: its joints and their weights.
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct Skin {
     joints: [u16; INFLUENCES],
     weights: [f32; INFLUENCES],
 }
 
+/// The pipelines a primitive is drawn by, by their places among the renderer's: its open triangles, its closed ones
+/// without their back faces, and all of it cut off by the reveal sphere.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Pipelines {
+    open: usize,
+    closed: usize,
+    revealed: usize,
+}
+
 /// A primitive on the GPU, with how far it reaches: where its vertices and its indices begin in its model's buffers,
-/// its triangles in closed parts first, its material hiding what is behind them, then the rest.
+/// its triangles in closed parts first, its material hiding what is behind them, then the rest; its material; the
+/// texture coordinate sets it carries, set `n` by bit `n`, and whether it is skinned; and the pipelines that draw it.
 struct GpuPrimitive {
     base: i32,
     first: u32,
@@ -251,20 +515,42 @@ struct GpuPrimitive {
     closed: u32,
     material: Option<usize>,
     extent: Extent,
+    sets: u8,
+    skinned: bool,
+    pipelines: Pipelines,
 }
 
-/// A model on the GPU: every primitive's vertices in one buffer and indices in another, so that drawing one after
-/// another, as the chunks of a scenery's ground are, changes neither; its primitives, by mesh; and its materials with
-/// their textures.
+/// How one of a model's materials is drawn, as last set: its parameters, its variant, its texture of its own among
+/// what it samples, and the sets its base colour and normal map are read by.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Drawn {
+    parameters: Parameters,
+    shader: Shader,
+    sets: [u8; 2],
+}
+
+/// A model on the GPU: every primitive's vertices in one buffer for each stream, position, shading, its texture
+/// coordinate sets if it has any and its skin if it has one, and its indices in another, so that drawing one after
+/// another, as the chunks of a scenery's ground are, changes none; its primitives, by mesh; where its materials begin in
+/// the environment's buffer, the plain white one first, how each is drawn, and each one's own texture's binding.
 pub struct GpuModel {
-    vertices: wgpu::Buffer,
+    positions: wgpu::Buffer,
+    shading: wgpu::Buffer,
+    sets: Option<wgpu::Buffer>,
+    skin: Option<wgpu::Buffer>,
     indices: wgpu::Buffer,
     primitives: Vec<GpuPrimitive>,
     meshes: Vec<Range<usize>>,
-    materials: Vec<wgpu::BindGroup>,
-    /// Each material's uniform, as last written, and its buffer.
-    uniforms: Vec<(MaterialUniform, wgpu::Buffer)>,
-    plain: wgpu::BindGroup,
+    first_material: u32,
+    drawn: Vec<Drawn>,
+    owns: Vec<wgpu::BindGroup>,
+}
+
+impl GpuModel {
+    /// The variant each of its materials is drawn by, as last set.
+    pub fn shaders(&self) -> impl ExactSizeIterator<Item = Shader> + '_ {
+        self.drawn.iter().map(|drawn| drawn.shader)
+    }
 }
 
 /// What a batch draws: each primitive with its range of placed instances, and whether the triangles of its closed parts
@@ -350,147 +636,235 @@ impl Batch {
     }
 }
 
+/// An environment's textures of one map, one to a layer, all of one format, size and number of levels: those of the
+/// first to arrive.
+struct Array {
+    texture: wgpu::Texture,
+    view: wgpu::TextureView,
+    /// How many layers are filled, of as many as the environment's materials name.
+    filled: u32,
+}
+
+/// A layer of one of the environment's texture arrays, which a texture was loaded into.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Layer {
+    map: Map,
+    index: u32,
+}
+
+/// The textures an environment's materials name, each a layer of its map's array, loaded as they arrive.
+struct Textures {
+    resident: Resident<Layer>,
+    arrays: Arrays,
+}
+
+/// The environment's texture arrays: which map each texture expected is, and each map's array once its first texture
+/// has arrived.
+struct Arrays {
+    maps: Vec<(Digest, Map)>,
+    arrays: [Option<Array>; 2],
+}
+
+impl Arrays {
+    /// How many textures of `map` are expected.
+    fn expected(&self, map: Map) -> u32 {
+        self.maps.iter().filter(|(_, of)| *of == map).count() as u32
+    }
+
+    /// Load `decoded`, the texture `asset` names, into its map's array, made for it if it is the first of its map, of
+    /// as many layers as are expected; or why not: it is not of the format, size and levels of the others of its map.
+    fn load(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        asset: &AssetRef,
+        decoded: &Decoded,
+    ) -> Result<Layer, textures::Error> {
+        // Every texture loaded was expected, each of its map.
+        let map = self
+            .maps
+            .iter()
+            .find(|(digest, _)| *digest == asset.digest())
+            .map_or(Map::Color, |(_, map)| *map);
+        let layers = self.expected(map);
+        let array = self.arrays[map.index()].get_or_insert_with(|| {
+            let texture = device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("Environment textures"),
+                size: wgpu::Extent3d {
+                    width: decoded.width,
+                    height: decoded.height,
+                    depth_or_array_layers: layers,
+                },
+                mip_level_count: decoded.levels.len() as u32,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: decoded.format,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                view_formats: &[],
+            });
+            Array {
+                view: texture.create_view(&wgpu::TextureViewDescriptor {
+                    dimension: Some(wgpu::TextureViewDimension::D2Array),
+                    ..Default::default()
+                }),
+                texture,
+                filled: 0,
+            }
+        });
+        let size = array.texture.size();
+        if (
+            array.texture.format(),
+            size.width,
+            size.height,
+            array.texture.mip_level_count(),
+        ) != (
+            decoded.format,
+            decoded.width,
+            decoded.height,
+            decoded.levels.len() as u32,
+        ) {
+            return Err(textures::Error::Unsupported(format!(
+                "it is not of the format, size and levels of the environment's other {} textures",
+                map.name()
+            )));
+        }
+        let index = array.filled;
+        array.filled += 1;
+        for (level, bytes) in decoded.levels.iter().enumerate() {
+            let size = size.mip_level_size(level as u32, wgpu::TextureDimension::D2);
+            let (row, rows) = textures::layout(decoded.format, size.width, size.height);
+            queue.write_texture(
+                wgpu::TexelCopyTextureInfo {
+                    texture: &array.texture,
+                    mip_level: level as u32,
+                    origin: wgpu::Origin3d {
+                        x: 0,
+                        y: 0,
+                        z: index,
+                    },
+                    aspect: wgpu::TextureAspect::All,
+                },
+                bytes,
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(row),
+                    rows_per_image: Some(rows),
+                },
+                wgpu::Extent3d {
+                    depth_or_array_layers: 1,
+                    ..size.physical_size(decoded.format)
+                },
+            );
+        }
+        log::info!(
+            "Loaded texture {} into layer {index} of the environment's {} textures",
+            asset.path(),
+            map.name()
+        );
+        Ok(Layer { map, index })
+    }
+}
+
 /// Draws models in an eye's pass, into targets of the format and sample count it was made for, with a 32-bit float
-/// depth buffer.
+/// depth buffer, each material by the variant its tier samples of it, every material's parameters in one buffer, the
+/// environment's, beside its texture arrays.
 pub struct Renderer {
-    pipeline: wgpu::RenderPipeline,
-    /// As `pipeline`, without back faces, for closed primitives.
-    closed: wgpu::RenderPipeline,
-    revealed: wgpu::RenderPipeline,
+    format: wgpu::TextureFormat,
+    samples: u32,
+    shader: wgpu::ShaderModule,
+    layout: wgpu::PipelineLayout,
+    /// Every pipeline compiled, and where each key's is among them.
+    pipelines: Vec<wgpu::RenderPipeline>,
+    keys: HashMap<Key, usize>,
+    cache: Option<Arc<PipelineCache>>,
     /// Whether closed primitives are drawn without their back faces, as they are unless a comparison turns it off.
     back_faces_culled: bool,
-    material_layout: wgpu::BindGroupLayout,
+    environment_layout: wgpu::BindGroupLayout,
+    own_layout: wgpu::BindGroupLayout,
     placed_layout: wgpu::BindGroupLayout,
     cameras: [wgpu::Buffer; 2],
     lighting: wgpu::Buffer,
     frames: [wgpu::BindGroup; 2],
     sampler: wgpu::Sampler,
+    /// The environment's textures' sampler: filtered within and between levels, without anisotropy, which the headset's
+    /// GPU pays for in reads and which shows little on calm surfaces seen at a glancing angle.
+    surface_sampler: wgpu::Sampler,
     white: wgpu::TextureView,
+    /// What each map's array is until its first texture arrives: a white texel, and a normal facing straight out.
+    placeholders: [wgpu::TextureView; 2],
+    /// Every material's parameters, as last written, and the buffer the shader reads them from.
+    parameters: Vec<Parameters>,
+    materials: wgpu::Buffer,
+    environment: wgpu::BindGroup,
+    textures: Textures,
     reveal: Option<(Vec3, f32)>,
 }
 
-fn uniform_entry(binding: u32, visibility: wgpu::ShaderStages) -> wgpu::BindGroupLayoutEntry {
+fn entry(
+    binding: u32,
+    visibility: wgpu::ShaderStages,
+    ty: wgpu::BindingType,
+) -> wgpu::BindGroupLayoutEntry {
     wgpu::BindGroupLayoutEntry {
         binding,
         visibility,
-        ty: wgpu::BindingType::Buffer {
-            ty: wgpu::BufferBindingType::Uniform,
-            has_dynamic_offset: false,
-            min_binding_size: None,
-        },
+        ty,
         count: None,
     }
 }
 
-fn storage_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
-    wgpu::BindGroupLayoutEntry {
-        binding,
-        visibility: wgpu::ShaderStages::VERTEX,
-        ty: wgpu::BindingType::Buffer {
-            ty: wgpu::BufferBindingType::Storage { read_only: true },
-            has_dynamic_offset: false,
-            min_binding_size: None,
-        },
-        count: None,
+fn uniform() -> wgpu::BindingType {
+    wgpu::BindingType::Buffer {
+        ty: wgpu::BufferBindingType::Uniform,
+        has_dynamic_offset: false,
+        min_binding_size: None,
     }
 }
 
-/// `texture`'s mipmaps, from its own size down to one texel, each averaging up to four texels of the last in linear
-/// light, so that a distant model does not shimmer.
-fn mipmaps(texture: &Texture) -> Vec<(u32, u32, Vec<u8>)> {
-    let to_linear = |value: u8| (f32::from(value) / 255.0).powf(2.2);
-    let mut levels = vec![(texture.width, texture.height, texture.pixels.clone())];
-    let mut level: Vec<f32> = texture
-        .pixels
-        .iter()
-        .enumerate()
-        .map(|(index, value)| {
-            if index % 4 == 3 {
-                f32::from(*value) / 255.0
-            } else {
-                to_linear(*value)
-            }
-        })
-        .collect();
-    let (mut width, mut height) = (texture.width as usize, texture.height as usize);
-    while width > 1 || height > 1 {
-        let (next_width, next_height) = ((width / 2).max(1), (height / 2).max(1));
-        let mut next = vec![0.0; next_width * next_height * 4];
-        for y in 0..next_height {
-            for x in 0..next_width {
-                for channel in 0..4 {
-                    let mut sum = 0.0;
-                    for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
-                        let sx = (x * 2 + dx).min(width - 1);
-                        let sy = (y * 2 + dy).min(height - 1);
-                        sum += level[(sy * width + sx) * 4 + channel];
-                    }
-                    next[(y * next_width + x) * 4 + channel] = sum / 4.0;
-                }
-            }
-        }
-        let bytes = next
-            .iter()
-            .enumerate()
-            .map(|(index, value)| {
-                let value = if index % 4 == 3 {
-                    *value
-                } else {
-                    value.powf(1.0 / 2.2)
-                };
-                (value * 255.0).round() as u8
-            })
-            .collect();
-        levels.push((next_width as u32, next_height as u32, bytes));
-        level = next;
-        (width, height) = (next_width, next_height);
+fn storage() -> wgpu::BindingType {
+    wgpu::BindingType::Buffer {
+        ty: wgpu::BufferBindingType::Storage { read_only: true },
+        has_dynamic_offset: false,
+        min_binding_size: None,
     }
-    levels
 }
 
-fn upload_texture(
-    device: &wgpu::Device,
-    queue: &wgpu::Queue,
-    texture: &Texture,
-) -> wgpu::TextureView {
-    let levels = mipmaps(texture);
-    let gpu = device.create_texture(&wgpu::TextureDescriptor {
-        label: Some("Model texture"),
-        size: wgpu::Extent3d {
-            width: texture.width,
-            height: texture.height,
-            depth_or_array_layers: 1,
-        },
-        mip_level_count: levels.len() as u32,
-        sample_count: 1,
-        dimension: wgpu::TextureDimension::D2,
-        format: wgpu::TextureFormat::Rgba8UnormSrgb,
-        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-        view_formats: &[],
-    });
-    for (level, (width, height, pixels)) in levels.iter().enumerate() {
-        queue.write_texture(
-            wgpu::TexelCopyTextureInfo {
-                texture: &gpu,
-                mip_level: level as u32,
-                origin: wgpu::Origin3d::ZERO,
-                aspect: wgpu::TextureAspect::All,
-            },
-            pixels,
-            wgpu::TexelCopyBufferLayout {
-                offset: 0,
-                bytes_per_row: Some(width * 4),
-                rows_per_image: Some(*height),
-            },
-            wgpu::Extent3d {
-                width: *width,
-                height: *height,
-                depth_or_array_layers: 1,
-            },
-        );
+fn texture(dimension: wgpu::TextureViewDimension) -> wgpu::BindingType {
+    wgpu::BindingType::Texture {
+        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+        view_dimension: dimension,
+        multisampled: false,
     }
-    gpu.create_view(&Default::default())
 }
+
+const SAMPLER: wgpu::BindingType = wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering);
+
+/// The vertex streams' layouts, at their slots: position, shading, texture coordinate sets and skin.
+const POSITION: wgpu::VertexBufferLayout<'static> = wgpu::VertexBufferLayout {
+    array_stride: size_of::<[f32; 3]>() as u64,
+    step_mode: wgpu::VertexStepMode::Vertex,
+    attributes: &wgpu::vertex_attr_array![0 => Float32x3],
+};
+const SHADING: wgpu::VertexBufferLayout<'static> = wgpu::VertexBufferLayout {
+    array_stride: size_of::<Shading>() as u64,
+    step_mode: wgpu::VertexStepMode::Vertex,
+    attributes: &wgpu::vertex_attr_array![1 => Float32x3, 2 => Float32x4],
+};
+const SETS: wgpu::VertexBufferLayout<'static> = wgpu::VertexBufferLayout {
+    array_stride: size_of::<[[f32; 2]; 4]>() as u64,
+    step_mode: wgpu::VertexStepMode::Vertex,
+    attributes: &wgpu::vertex_attr_array![3 => Float32x4, 4 => Float32x4],
+};
+const SKIN: wgpu::VertexBufferLayout<'static> = wgpu::VertexBufferLayout {
+    array_stride: size_of::<Skin>() as u64,
+    step_mode: wgpu::VertexStepMode::Vertex,
+    attributes: &wgpu::vertex_attr_array![
+        5 => Uint16x4, 6 => Uint16x4, 7 => Float32x4, 8 => Float32x4
+    ],
+};
+
+/// How many materials the environment's buffer holds before it grows.
+const MATERIALS: usize = 64;
 
 impl Renderer {
     /// A renderer for targets of `format` with `samples` samples a pixel.
@@ -501,38 +875,34 @@ impl Renderer {
         samples: u32,
     ) -> Self {
         let both = wgpu::ShaderStages::VERTEX_FRAGMENT;
+        let fragment = wgpu::ShaderStages::FRAGMENT;
         let frame_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("Model frame layout"),
-            entries: &[
-                uniform_entry(0, both),
-                uniform_entry(1, wgpu::ShaderStages::FRAGMENT),
-            ],
+            entries: &[entry(0, both, uniform()), entry(1, fragment, uniform())],
         });
-        let material_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("Model material layout"),
-            entries: &[
-                uniform_entry(0, wgpu::ShaderStages::FRAGMENT),
-                wgpu::BindGroupLayoutEntry {
-                    binding: 1,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Texture {
-                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                        view_dimension: wgpu::TextureViewDimension::D2,
-                        multisampled: false,
-                    },
-                    count: None,
-                },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 2,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-                    count: None,
-                },
-            ],
-        });
+        let environment_layout =
+            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("Model environment layout"),
+                entries: &[
+                    entry(0, both, storage()),
+                    entry(1, fragment, texture(wgpu::TextureViewDimension::D2Array)),
+                    entry(2, fragment, texture(wgpu::TextureViewDimension::D2Array)),
+                    entry(3, fragment, SAMPLER),
+                ],
+            });
         let placed_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("Model placement layout"),
-            entries: &[storage_entry(0), storage_entry(1)],
+            entries: &[
+                entry(0, wgpu::ShaderStages::VERTEX, storage()),
+                entry(1, wgpu::ShaderStages::VERTEX, storage()),
+            ],
+        });
+        let own_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("Model own texture layout"),
+            entries: &[
+                entry(0, fragment, texture(wgpu::TextureViewDimension::D2)),
+                entry(1, fragment, SAMPLER),
+            ],
         });
         let cameras = std::array::from_fn(|_| {
             device.create_buffer(&wgpu::BufferDescriptor {
@@ -573,66 +943,79 @@ impl Renderer {
             label: Some("Model pipeline layout"),
             bind_group_layouts: &[
                 Some(&frame_layout),
-                Some(&material_layout),
+                Some(&environment_layout),
                 Some(&placed_layout),
+                Some(&own_layout),
             ],
             immediate_size: 0,
         });
-        let attributes = wgpu::vertex_attr_array![
-            0 => Float32x3, 1 => Float32x3, 2 => Float32x2, 3 => Float32x4,
-            4 => Uint16x4, 5 => Uint16x4, 6 => Float32x4, 7 => Float32x4
-        ];
-        let pipeline = |fragment: &str, cull_mode: Option<wgpu::Face>| {
-            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some("Model pipeline"),
-                layout: Some(&layout),
-                vertex: wgpu::VertexState {
-                    module: &shader,
-                    entry_point: Some("model_vertex"),
-                    compilation_options: Default::default(),
-                    buffers: &[Some(wgpu::VertexBufferLayout {
-                        array_stride: size_of::<Vertex>() as u64,
-                        step_mode: wgpu::VertexStepMode::Vertex,
-                        attributes: &attributes,
-                    })],
-                },
-                fragment: Some(wgpu::FragmentState {
-                    module: &shader,
-                    entry_point: Some(fragment),
-                    compilation_options: Default::default(),
-                    targets: &[Some(wgpu::ColorTargetState {
-                        format,
-                        blend: None,
-                        write_mask: wgpu::ColorWrites::ALL,
-                    })],
-                }),
-                primitive: wgpu::PrimitiveState {
-                    cull_mode,
-                    ..Default::default()
-                },
-                depth_stencil: Some(wgpu::DepthStencilState {
-                    format: wgpu::TextureFormat::Depth32Float,
-                    depth_write_enabled: Some(true),
-                    depth_compare: Some(wgpu::CompareFunction::Less),
-                    stencil: Default::default(),
-                    bias: Default::default(),
-                }),
-                multisample: wgpu::MultisampleState {
-                    count: samples,
-                    ..Default::default()
-                },
-                multiview_mask: None,
-                cache: None,
-            })
-        };
         let white = upload_texture(device, queue, &Texture::new(1, 1, vec![255; 4]));
+        let placeholder = |format, texel: [u8; 4]| {
+            device
+                .create_texture_with_data(
+                    queue,
+                    &wgpu::TextureDescriptor {
+                        label: Some("Environment textures placeholder"),
+                        size: wgpu::Extent3d {
+                            width: 1,
+                            height: 1,
+                            depth_or_array_layers: 1,
+                        },
+                        mip_level_count: 1,
+                        sample_count: 1,
+                        dimension: wgpu::TextureDimension::D2,
+                        format,
+                        usage: wgpu::TextureUsages::TEXTURE_BINDING,
+                        view_formats: &[],
+                    },
+                    wgpu::util::TextureDataOrder::LayerMajor,
+                    &texel,
+                )
+                .create_view(&wgpu::TextureViewDescriptor {
+                    dimension: Some(wgpu::TextureViewDimension::D2Array),
+                    ..Default::default()
+                })
+        };
+        let placeholders = [
+            placeholder(wgpu::TextureFormat::Rgba8UnormSrgb, [255; 4]),
+            placeholder(wgpu::TextureFormat::Rgba8Unorm, [128, 128, 255, 255]),
+        ];
+        let materials = Self::material_buffer(device, MATERIALS);
+        let surface_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("Model surface sampler"),
+            address_mode_u: wgpu::AddressMode::Repeat,
+            address_mode_v: wgpu::AddressMode::Repeat,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::MipmapFilterMode::Linear,
+            ..Default::default()
+        });
+        let textures = Textures {
+            resident: Resident::new([]),
+            arrays: Arrays {
+                maps: Vec::new(),
+                arrays: [None, None],
+            },
+        };
+        let environment = Self::bind_environment(
+            device,
+            &environment_layout,
+            &materials,
+            &textures,
+            &placeholders,
+            &surface_sampler,
+        );
         Self {
-            pipeline: pipeline("model_fragment", None),
-            closed: pipeline("model_fragment", Some(wgpu::Face::Back)),
-            // Cut off by the reveal sphere, a closed primitive is open: what is inside it shows.
-            revealed: pipeline("revealed_model_fragment", None),
+            format,
+            samples,
+            shader,
+            layout,
+            pipelines: Vec::new(),
+            keys: HashMap::new(),
+            cache: crate::pipeline_cache::kept(device),
             back_faces_culled: true,
-            material_layout,
+            environment_layout,
+            own_layout,
             placed_layout,
             cameras,
             lighting,
@@ -646,105 +1029,437 @@ impl Renderer {
                 mipmap_filter: wgpu::MipmapFilterMode::Linear,
                 ..Default::default()
             }),
+            surface_sampler,
             white,
+            placeholders,
+            parameters: Vec::new(),
+            materials,
+            environment,
+            textures,
             reveal: None,
         }
     }
 
-    fn material(
-        &self,
+    /// A buffer for `count` materials' parameters.
+    fn material_buffer(device: &wgpu::Device, count: usize) -> wgpu::Buffer {
+        device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("Model materials"),
+            size: (count * size_of::<Parameters>()) as u64,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        })
+    }
+
+    /// The environment's binding: its materials, its texture arrays, each a placeholder until its first texture
+    /// arrives, and their sampler.
+    fn bind_environment(
         device: &wgpu::Device,
-        uniform: MaterialUniform,
-        texture: &wgpu::TextureView,
-    ) -> (wgpu::BindGroup, wgpu::Buffer) {
-        let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("Model material"),
-            contents: bytemuck::bytes_of(&uniform),
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-        });
-        let binding = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("Model material"),
-            layout: &self.material_layout,
+        layout: &wgpu::BindGroupLayout,
+        materials: &wgpu::Buffer,
+        textures: &Textures,
+        placeholders: &[wgpu::TextureView; 2],
+        sampler: &wgpu::Sampler,
+    ) -> wgpu::BindGroup {
+        let array = |map: Map| {
+            textures.arrays.arrays[map.index()]
+                .as_ref()
+                .map_or(&placeholders[map.index()], |array| &array.view)
+        };
+        device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("Model environment"),
+            layout,
             entries: &[
                 wgpu::BindGroupEntry {
                     binding: 0,
-                    resource: buffer.as_entire_binding(),
+                    resource: materials.as_entire_binding(),
                 },
                 wgpu::BindGroupEntry {
                     binding: 1,
-                    resource: wgpu::BindingResource::TextureView(texture),
+                    resource: wgpu::BindingResource::TextureView(array(Map::Color)),
                 },
                 wgpu::BindGroupEntry {
                     binding: 2,
-                    resource: wgpu::BindingResource::Sampler(&self.sampler),
+                    resource: wgpu::BindingResource::TextureView(array(Map::Normal)),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::Sampler(sampler),
                 },
             ],
-        });
-        (binding, buffer)
+        })
     }
 
-    /// Draw `model`'s material `index` with the base colour, emission and mask of `material`, as a render world says it,
-    /// from the next pass, its texture still the model's own; writing nothing, and saying so, `false`, if it is drawn
-    /// so already or the model has no such material.
+    fn rebind_environment(&mut self, device: &wgpu::Device) {
+        self.environment = Self::bind_environment(
+            device,
+            &self.environment_layout,
+            &self.materials,
+            &self.textures,
+            &self.placeholders,
+            &self.surface_sampler,
+        );
+    }
+
+    /// Compile its pipelines through `cache`, from the next compiled, and keep the cache's file as each scenery's
+    /// variants are compiled; or through none.
+    pub fn set_pipeline_cache(&mut self, cache: Option<Arc<PipelineCache>>) {
+        self.cache = cache;
+    }
+
+    /// How many pipelines it has compiled, each a variant with a primitive's streams and sides.
+    pub fn compiled(&self) -> usize {
+        self.pipelines.len()
+    }
+
+    /// The pipeline of `key`, compiled if it is not yet, by its place among its pipelines.
+    fn pipeline(&mut self, device: &wgpu::Device, key: Key) -> usize {
+        if let Some(index) = self.keys.get(&key) {
+            return *index;
+        }
+        let Key {
+            shader,
+            skinned,
+            closed,
+            revealed,
+        } = key;
+        let sets = shader.reads_sets();
+        let vertex = match (skinned, sets) {
+            (false, false) => "model_vertex",
+            (false, true) => "surface_model_vertex",
+            (true, false) => "skinned_model_vertex",
+            (true, true) => "skinned_surface_model_vertex",
+        };
+        let constants = [
+            ("own_texture", f64::from(u8::from(shader.own))),
+            ("color_coordinates", Mode::number(shader.color)),
+            ("normal_coordinates", Mode::number(shader.normal)),
+            ("shared_coordinates", f64::from(u8::from(shader.shared))),
+        ];
+        let compilation_options = wgpu::PipelineCompilationOptions {
+            constants: &constants,
+            ..Default::default()
+        };
+        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("Model pipeline"),
+            layout: Some(&self.layout),
+            vertex: wgpu::VertexState {
+                module: &self.shader,
+                entry_point: Some(vertex),
+                compilation_options: compilation_options.clone(),
+                buffers: &[
+                    Some(POSITION),
+                    Some(SHADING),
+                    sets.then_some(SETS),
+                    skinned.then_some(SKIN),
+                ],
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &self.shader,
+                entry_point: Some(if revealed {
+                    "revealed_model_fragment"
+                } else {
+                    "model_fragment"
+                }),
+                compilation_options,
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: self.format,
+                    blend: None,
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            primitive: wgpu::PrimitiveState {
+                cull_mode: closed.then_some(wgpu::Face::Back),
+                ..Default::default()
+            },
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: wgpu::TextureFormat::Depth32Float,
+                depth_write_enabled: Some(true),
+                depth_compare: Some(wgpu::CompareFunction::Less),
+                stencil: Default::default(),
+                bias: Default::default(),
+            }),
+            multisample: wgpu::MultisampleState {
+                count: self.samples,
+                ..Default::default()
+            },
+            multiview_mask: None,
+            cache: self.cache.as_deref().map(PipelineCache::cache),
+        });
+        self.pipelines.push(pipeline);
+        self.keys.insert(key, self.pipelines.len() - 1);
+        self.pipelines.len() - 1
+    }
+
+    /// The pipelines `primitive` is drawn by with its material drawn by `drawn`.
+    fn pipelines(
+        &mut self,
+        device: &wgpu::Device,
+        primitive: &GpuPrimitive,
+        drawn: &Drawn,
+    ) -> Pipelines {
+        let shader = drawn.shader.for_sets(primitive.sets, drawn.sets);
+        let mut key = Key {
+            shader,
+            skinned: primitive.skinned,
+            closed: false,
+            revealed: false,
+        };
+        let open = self.pipeline(device, key);
+        // Only what has closed parts is drawn without back faces.
+        key.closed = primitive.closed > 0;
+        let closed = self.pipeline(device, key);
+        key.closed = false;
+        key.revealed = true;
+        Pipelines {
+            open,
+            closed,
+            revealed: self.pipeline(device, key),
+        }
+    }
+
+    /// Write materials' parameters from `first` on into the environment's buffer, growing it, and binding it again, if
+    /// they no longer fit.
+    fn write_parameters(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, first: usize) {
+        let bytes = (self.parameters.len() * size_of::<Parameters>()) as u64;
+        if bytes > self.materials.size() {
+            self.materials =
+                Self::material_buffer(device, self.parameters.len().next_power_of_two());
+            self.rebind_environment(device);
+            queue.write_buffer(&self.materials, 0, bytemuck::cast_slice(&self.parameters));
+        } else {
+            queue.write_buffer(
+                &self.materials,
+                (first * size_of::<Parameters>()) as u64,
+                bytemuck::cast_slice(&self.parameters[first..]),
+            );
+        }
+    }
+
+    /// Expect `textures`, each of a map, named by the environment's materials, and load each, at most one a frame, as it
+    /// arrives, [`Self::poll_textures`], into its map's array.
+    pub fn expect_textures(&mut self, textures: impl IntoIterator<Item = (Map, AssetRef)>) {
+        let (maps, assets): (Vec<_>, Vec<_>) = textures
+            .into_iter()
+            .map(|(map, asset)| ((asset.digest(), map), asset))
+            .unzip();
+        self.textures.arrays.maps = maps;
+        self.textures.resident = Resident::new(assets);
+    }
+
+    /// Once a frame: look in `library` for the first texture due of those expected, and load it, saying whether it
+    /// loaded one, after which each material that names it is drawn with it, from its next [`Self::set_material`].
+    pub fn poll_textures(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        library: &Library,
+    ) -> bool {
+        let Textures { resident, arrays } = &mut self.textures;
+        let made = arrays.arrays.each_ref().map(Option::is_some);
+        let loaded = resident.poll_with(device.features(), library, |asset, decoded| {
+            arrays.load(device, queue, asset, &decoded)
+        });
+        if arrays.arrays.each_ref().map(Option::is_some) != made {
+            self.rebind_environment(device);
+        }
+        loaded
+    }
+
+    /// Whether each texture expected is loaded or refused, so that none is looked for again.
+    pub fn textures_settled(&self) -> bool {
+        self.textures.resident.settled()
+    }
+
+    /// The layer of its map's array that the texture `digest` names was loaded into, if it was.
+    fn resident(&self, digest: Digest, map: Map) -> Option<u32> {
+        self.textures
+            .resident
+            .get(digest)
+            .filter(|layer| layer.map == map)
+            .map(|layer| layer.index)
+    }
+
+    /// Compile every pipeline `model` needs to draw its materials as `materials` describe them, by the model's
+    /// index, in `tier`, both once their textures have arrived and before, as an environment loads, so that none is
+    /// compiled as it is first drawn; and keep the pipeline cache's file. It says how many it compiled.
+    pub fn compile(
+        &mut self,
+        device: &wgpu::Device,
+        model: &GpuModel,
+        materials: &[Material],
+        tier: Tier,
+    ) -> usize {
+        let before = self.pipelines.len();
+        for primitive in &model.primitives {
+            let Some(index) = primitive.material else {
+                continue;
+            };
+            let own = model.drawn[index].shader.own;
+            let Some(material) = materials.get(index) else {
+                continue;
+            };
+            for arrived in [true, false] {
+                if let Some((parameters, shader, sets)) =
+                    chosen(material, tier, own, |_, _| arrived.then_some(0))
+                {
+                    self.pipelines(
+                        device,
+                        primitive,
+                        &Drawn {
+                            parameters,
+                            shader,
+                            sets,
+                        },
+                    );
+                }
+            }
+        }
+        let compiled = self.pipelines.len() - before;
+        if compiled > 0
+            && let Some(cache) = &self.cache
+        {
+            cache.save();
+        }
+        compiled
+    }
+
+    /// Draw `model`'s material `index` as `material` says it in `tier`, from the next pass: its first layer's base
+    /// colour and emission, its cut-out, and the textures its tier samples, each by its coordinates, of those that have
+    /// arrived, its texture of its own still the model's; writing nothing, and saying so, `false`, if it is drawn so
+    /// already, the material pipeline does not draw it, or the model has no such material. A variant not compiled as
+    /// the environment loaded is compiled now, and the log says so.
     pub fn set_material(
-        &self,
+        &mut self,
+        device: &wgpu::Device,
         queue: &wgpu::Queue,
         model: &mut GpuModel,
         index: usize,
         material: &Material,
+        tier: Tier,
     ) -> bool {
-        let uniform = MaterialUniform::from(material);
-        match model.uniforms.get_mut(index) {
-            Some((written, buffer)) if *written != uniform => {
-                queue.write_buffer(buffer, 0, bytemuck::bytes_of(&uniform));
-                *written = uniform;
-                true
-            }
-            _ => false,
+        let Some(own) = model.drawn.get(index).map(|drawn| drawn.shader.own) else {
+            return false;
+        };
+        let Some((parameters, shader, sets)) = chosen(material, tier, own, |digest, map| {
+            self.resident(digest, map)
+        }) else {
+            return false;
+        };
+        let drawn = Drawn {
+            parameters,
+            shader,
+            sets,
+        };
+        if model.drawn[index] == drawn {
+            return false;
         }
+        model.drawn[index] = drawn;
+        let at = model.first_material as usize + 1 + index;
+        self.parameters[at] = parameters;
+        queue.write_buffer(
+            &self.materials,
+            (at * size_of::<Parameters>()) as u64,
+            bytemuck::bytes_of(&parameters),
+        );
+        let compiled = self.pipelines.len();
+        for primitive in model
+            .primitives
+            .iter_mut()
+            .filter(|primitive| primitive.material == Some(index))
+        {
+            primitive.pipelines = self.pipelines(device, primitive, &drawn);
+        }
+        if self.pipelines.len() > compiled {
+            log::info!(
+                "Compiled {} model pipelines for {shader:?} as it was first drawn, not as its environment loaded",
+                self.pipelines.len() - compiled
+            );
+        }
+        true
     }
 
-    /// Upload `model`, once, to draw any number of its instances.
-    pub fn upload(&self, device: &wgpu::Device, queue: &wgpu::Queue, model: &Model) -> GpuModel {
+    /// A texture's binding of its own, with its sampler.
+    fn own(&self, device: &wgpu::Device, texture: &wgpu::TextureView) -> wgpu::BindGroup {
+        device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("Model own texture"),
+            layout: &self.own_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(texture),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::Sampler(&self.sampler),
+                },
+            ],
+        })
+    }
+
+    /// Upload `model`, once, to draw any number of its instances, its materials as it says them, compiling the
+    /// pipelines that draw them so.
+    pub fn upload(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        model: &Model,
+    ) -> GpuModel {
         let textures: Vec<_> = model
             .textures
             .iter()
             .map(|texture| upload_texture(device, queue, texture))
             .collect();
-        let (materials, uniforms) = model
-            .materials
-            .iter()
-            .map(|material| {
-                let uniform = MaterialUniform::from(material);
-                let texture = material
-                    .texture
-                    .map_or(&self.white, |texture| &textures[texture]);
-                let (binding, buffer) = self.material(device, uniform, texture);
-                (binding, (uniform, buffer))
-            })
-            .unzip();
+        let first_material = self.parameters.len();
+        self.parameters.push(Parameters::PLAIN);
+        let mut owns = vec![self.own(device, &self.white)];
+        let mut drawn = Vec::new();
+        for material in &model.materials {
+            let parameters = Parameters::own(material);
+            self.parameters.push(parameters);
+            owns.push(
+                self.own(
+                    device,
+                    material
+                        .texture
+                        .map_or(&self.white, |texture| &textures[texture]),
+                ),
+            );
+            drawn.push(Drawn {
+                parameters,
+                shader: Shader {
+                    own: material.texture.is_some(),
+                    ..Shader::default()
+                },
+                sets: [0; 2],
+            });
+        }
+        self.write_parameters(device, queue, first_material);
         let mut primitives = Vec::new();
-        let (mut all_vertices, mut all_indices): (Vec<Vertex>, Vec<u32>) = (Vec::new(), Vec::new());
+        let mut positions: Vec<[f32; 3]> = Vec::new();
+        let mut shading: Vec<Shading> = Vec::new();
+        let mut sets: Vec<[[f32; 2]; 4]> = Vec::new();
+        let mut skin: Vec<Skin> = Vec::new();
+        let mut indices: Vec<u32> = Vec::new();
         let meshes = model
             .meshes
             .iter()
             .map(|mesh| {
                 let start = primitives.len();
                 for primitive in &mesh.primitives {
-                    let vertices: Vec<Vertex> = (0..primitive.positions.len())
-                        .map(|index| Vertex {
-                            position: primitive.positions[index].to_array(),
+                    let count = primitive.positions.len();
+                    positions.extend(
+                        primitive
+                            .positions
+                            .iter()
+                            .map(|position| position.to_array()),
+                    );
+                    shading.extend((0..count).map(|index| {
+                        Shading {
                             normal: primitive
                                 .normals
                                 .get(index)
                                 .copied()
                                 .unwrap_or(Vec3::ZERO)
-                                .to_array(),
-                            uv: primitive
-                                .texture_coordinate_set(0)
-                                .get(index)
-                                .copied()
-                                .unwrap_or_default()
                                 .to_array(),
                             color: primitive
                                 .colors
@@ -752,10 +1467,22 @@ impl Renderer {
                                 .copied()
                                 .unwrap_or(Vec4::ONE)
                                 .to_array(),
-                            joints: primitive.joints.get(index).copied().unwrap_or_default(),
-                            weights: primitive.weights.get(index).copied().unwrap_or_default(),
+                        }
+                    }));
+                    sets.extend((0..count).map(|index| {
+                        std::array::from_fn(|set| {
+                            primitive
+                                .texture_coordinate_set(set)
+                                .get(index)
+                                .copied()
+                                .unwrap_or(Vec2::ZERO)
+                                .to_array()
                         })
-                        .collect();
+                    }));
+                    skin.extend((0..count).map(|index| Skin {
+                        joints: primitive.joints.get(index).copied().unwrap_or_default(),
+                        weights: primitive.weights.get(index).copied().unwrap_or_default(),
+                    }));
                     // The triangles of its closed parts first, if its material hides what is behind them.
                     let closed = if bounds::opaque(model, primitive.material) {
                         primitive.closed_triangles()
@@ -769,48 +1496,79 @@ impl Renderer {
                         .iter()
                         .zip(&closed)
                         .partition(|(_, closed)| **closed);
-                    let indices: Vec<u32> = inside
-                        .iter()
-                        .chain(&outside)
-                        .flat_map(|(triangle, _)| triangle.iter().copied())
-                        .collect();
                     primitives.push(GpuPrimitive {
                         extent: Extent::of(primitive),
                         closed: inside.len() as u32 * 3,
-                        base: all_vertices.len() as i32,
-                        first: all_indices.len() as u32,
+                        base: (positions.len() - count) as i32,
+                        first: indices.len() as u32,
                         count: primitive.indices.len() as u32,
                         material: primitive.material,
+                        sets: (0..tomori_assets::TEXTURE_COORDINATE_SETS)
+                            .filter(|set| !primitive.texture_coordinate_set(*set).is_empty())
+                            .fold(0, |sets, set| sets | 1 << set),
+                        skinned: !primitive.joints.is_empty(),
+                        pipelines: Pipelines::default(),
                     });
-                    all_vertices.extend(vertices);
-                    all_indices.extend(indices);
+                    indices.extend(
+                        inside
+                            .iter()
+                            .chain(&outside)
+                            .flat_map(|(triangle, _)| triangle.iter().copied()),
+                    );
                 }
                 start..primitives.len()
             })
             .collect();
-        let plain = MaterialUniform {
-            base_color: [1.0; 4],
-            emissive: [0.0; 4],
+        let plain = Drawn {
+            parameters: Parameters::PLAIN,
+            shader: Shader::default(),
+            sets: [0; 2],
         };
-        // Never empty, as a buffer bound must not be.
-        all_vertices.resize(all_vertices.len().max(1), Vertex::zeroed());
-        all_indices.resize(all_indices.len().max(1), 0);
+        for primitive in &mut primitives {
+            let drawn = primitive
+                .material
+                .map_or(&plain, |material| &drawn[material]);
+            primitive.pipelines = self.pipelines(device, primitive, drawn);
+        }
+        let any_sets = primitives.iter().any(|primitive| primitive.sets != 0)
+            || drawn.iter().any(|drawn| drawn.shader.own);
+        let skinned = primitives.iter().any(|primitive| primitive.skinned);
+        let buffer = |label, contents: &[u8], usage| {
+            // Never empty, as a buffer bound must not be.
+            let mut bytes = contents.to_vec();
+            bytes.resize(bytes.len().max(4), 0);
+            device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some(label),
+                contents: &bytes,
+                usage,
+            })
+        };
+        let vertices = wgpu::BufferUsages::VERTEX;
         GpuModel {
-            vertices: device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("Model vertices"),
-                contents: bytemuck::cast_slice(&all_vertices),
-                usage: wgpu::BufferUsages::VERTEX,
+            positions: buffer(
+                "Model positions",
+                bytemuck::cast_slice(&positions),
+                vertices,
+            ),
+            shading: buffer("Model shading", bytemuck::cast_slice(&shading), vertices),
+            sets: any_sets.then(|| {
+                buffer(
+                    "Model texture coordinates",
+                    bytemuck::cast_slice(&sets),
+                    vertices,
+                )
             }),
-            indices: device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("Model indices"),
-                contents: bytemuck::cast_slice(&all_indices),
-                usage: wgpu::BufferUsages::INDEX,
-            }),
+            skin: skinned.then(|| buffer("Model skin", bytemuck::cast_slice(&skin), vertices)),
+            indices: buffer(
+                "Model indices",
+                bytemuck::cast_slice(&indices),
+                wgpu::BufferUsages::INDEX,
+            ),
             primitives,
             meshes,
-            materials,
-            uniforms,
-            plain: self.material(device, plain, &self.white).0,
+            first_material: first_material as u32,
+            drawn,
+            owns,
         }
     }
 
@@ -879,7 +1637,7 @@ impl Renderer {
             .map(|_| [Vec::new(), Vec::new()])
             .collect();
         let mut joints: Vec<[f32; 16]> = Vec::new();
-        for instance in instances {
+        for (number, instance) in instances.iter().enumerate() {
             for draw in instance.draws() {
                 let first = joints.len() as u32;
                 let skinned = draw.joints.as_ref().map_or(0, |matrices| {
@@ -894,7 +1652,13 @@ impl Renderer {
                         primitive,
                         placed: Placed {
                             world: draw.world.to_cols_array(),
-                            joints: [first, skinned, 0, 0],
+                            joints: [
+                                first,
+                                skinned,
+                                seed(number, primitive),
+                                model.first_material
+                                    + gpu.material.map_or(0, |material| 1 + material as u32),
+                            ],
                             lamps: EVERY_LAMP,
                         },
                         bounds: gpu.extent.placed(&draw),
@@ -1095,7 +1859,7 @@ impl Renderer {
         queue.write_buffer(&self.cameras[eye], 0, bytemuck::bytes_of(&camera));
     }
 
-    /// In eye `eye`'s pass: draw `batch`'s instances of `model`.
+    /// In eye `eye`'s pass: draw `batch`'s instances of `model`, each primitive by its material's variant.
     pub fn draw(
         &self,
         pass: &mut wgpu::RenderPass<'_>,
@@ -1107,21 +1871,35 @@ impl Renderer {
             return;
         }
         pass.set_bind_group(0, &self.frames[eye], &[]);
+        pass.set_bind_group(1, &self.environment, &[]);
         pass.set_bind_group(2, &batch.binding, &[]);
-        pass.set_vertex_buffer(0, model.vertices.slice(..));
+        pass.set_vertex_buffer(0, model.positions.slice(..));
+        pass.set_vertex_buffer(1, model.shading.slice(..));
+        if let Some(sets) = &model.sets {
+            pass.set_vertex_buffer(2, sets.slice(..));
+        }
+        if let Some(skin) = &model.skin {
+            pass.set_vertex_buffer(3, skin.slice(..));
+        }
         pass.set_index_buffer(model.indices.slice(..), wgpu::IndexFormat::Uint32);
         // Cut off by the reveal sphere, a closed part is open: what is inside it shows.
         let culled = self.back_faces_culled && self.reveal.is_none();
-        // Each material bound only as it changes, which it does not between the chunks of a primitive.
-        let mut bound = None;
-        let mut draw = |pass: &mut wgpu::RenderPass<'_>, call: &Call, indices: Range<u32>| {
+        // Each pipeline and own texture bound only as it changes, which they do not between the chunks of a primitive.
+        let mut bound = (None, None);
+        let mut draw = |pass: &mut wgpu::RenderPass<'_>,
+                        call: &Call,
+                        indices: Range<u32>,
+                        pipeline: fn(&Pipelines) -> usize| {
             let primitive = &model.primitives[call.primitive];
-            if bound != Some(primitive.material) {
-                let material = primitive
-                    .material
-                    .map_or(&model.plain, |material| &model.materials[material]);
-                pass.set_bind_group(1, material, &[]);
-                bound = Some(primitive.material);
+            let pipeline = pipeline(&primitive.pipelines);
+            if bound.0 != Some(pipeline) {
+                pass.set_pipeline(&self.pipelines[pipeline]);
+                bound.0 = Some(pipeline);
+            }
+            let own = primitive.material.map_or(0, |material| 1 + material);
+            if bound.1 != Some(own) {
+                pass.set_bind_group(3, &model.owns[own], &[]);
+                bound.1 = Some(own);
             }
             pass.draw_indexed(
                 primitive.first + indices.start..primitive.first + indices.end,
@@ -1131,21 +1909,115 @@ impl Renderer {
         };
         // The closed parts without their back faces, then the rest with them.
         let closed = |call: &Call| if culled { call.closed } else { 0 };
-        if batch.calls.iter().any(|call| closed(call) > 0) {
-            pass.set_pipeline(&self.closed);
-            for call in batch.calls.iter().filter(|call| closed(call) > 0) {
-                draw(pass, call, 0..closed(call));
-            }
+        for call in batch.calls.iter().filter(|call| closed(call) > 0) {
+            draw(pass, call, 0..closed(call), |pipelines| pipelines.closed);
         }
-        pass.set_pipeline(if self.reveal.is_some() {
-            &self.revealed
+        let open: fn(&Pipelines) -> usize = if self.reveal.is_some() {
+            |pipelines| pipelines.revealed
         } else {
-            &self.pipeline
-        });
+            |pipelines| pipelines.open
+        };
         for call in batch.calls.iter().filter(|call| closed(call) < call.count) {
-            draw(pass, call, closed(call)..call.count);
+            draw(pass, call, closed(call)..call.count, open);
         }
     }
+}
+
+/// `texture`'s mipmaps, from its own size down to one texel, each averaging up to four texels of the last in linear
+/// light, so that a distant model does not shimmer.
+fn mipmaps(texture: &Texture) -> Vec<(u32, u32, Vec<u8>)> {
+    let to_linear = |value: u8| (f32::from(value) / 255.0).powf(2.2);
+    let mut levels = vec![(texture.width, texture.height, texture.pixels.clone())];
+    let mut level: Vec<f32> = texture
+        .pixels
+        .iter()
+        .enumerate()
+        .map(|(index, value)| {
+            if index % 4 == 3 {
+                f32::from(*value) / 255.0
+            } else {
+                to_linear(*value)
+            }
+        })
+        .collect();
+    let (mut width, mut height) = (texture.width as usize, texture.height as usize);
+    while width > 1 || height > 1 {
+        let (next_width, next_height) = ((width / 2).max(1), (height / 2).max(1));
+        let mut next = vec![0.0; next_width * next_height * 4];
+        for y in 0..next_height {
+            for x in 0..next_width {
+                for channel in 0..4 {
+                    let mut sum = 0.0;
+                    for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+                        let sx = (x * 2 + dx).min(width - 1);
+                        let sy = (y * 2 + dy).min(height - 1);
+                        sum += level[(sy * width + sx) * 4 + channel];
+                    }
+                    next[(y * next_width + x) * 4 + channel] = sum / 4.0;
+                }
+            }
+        }
+        let bytes = next
+            .iter()
+            .enumerate()
+            .map(|(index, value)| {
+                let value = if index % 4 == 3 {
+                    *value
+                } else {
+                    value.powf(1.0 / 2.2)
+                };
+                (value * 255.0).round() as u8
+            })
+            .collect();
+        levels.push((next_width as u32, next_height as u32, bytes));
+        level = next;
+        (width, height) = (next_width, next_height);
+    }
+    levels
+}
+
+fn upload_texture(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    texture: &Texture,
+) -> wgpu::TextureView {
+    let levels = mipmaps(texture);
+    let gpu = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("Model texture"),
+        size: wgpu::Extent3d {
+            width: texture.width,
+            height: texture.height,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: levels.len() as u32,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8UnormSrgb,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+    });
+    for (level, (width, height, pixels)) in levels.iter().enumerate() {
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &gpu,
+                mip_level: level as u32,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            pixels,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(width * 4),
+                rows_per_image: Some(*height),
+            },
+            wgpu::Extent3d {
+                width: *width,
+                height: *height,
+                depth_or_array_layers: 1,
+            },
+        );
+    }
+    gpu.create_view(&Default::default())
 }
 
 #[cfg(test)]

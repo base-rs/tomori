@@ -113,7 +113,14 @@ pub fn connection(overrides: Overrides) -> (Conversation, Connection) {
         Box::new(desktop_audio::Speaker),
         &mut conversation,
     );
-    // What its servers offer by digest is kept where the command line says, the user's cache folder. See `design/clients.md`.
+    // What its servers offer by digest is kept where the command line says, the user's cache folder, and the material
+    // pipeline's compiled variants beside it, so that each is compiled once. See `design/clients.md`.
+    tomori_render::pipeline_cache::keep_in(
+        content
+            .as_deref()
+            .and_then(std::path::Path::parent)
+            .map(|folder| folder.join("pipelines")),
+    );
     connection.keep_content_in(content);
     (conversation, connection)
 }

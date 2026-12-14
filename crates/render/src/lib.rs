@@ -29,6 +29,7 @@ pub mod materials;
 pub mod models;
 pub mod occlusion;
 pub mod panel_images;
+pub mod pipeline_cache;
 pub mod profiler;
 pub mod scene_graphics;
 pub mod scenery;

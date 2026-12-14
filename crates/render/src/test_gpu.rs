@@ -61,10 +61,13 @@ fn create(backends: wgpu::Backends) -> Result<Gpu, String> {
         info.name, info.device_type, info.driver
     ));
     // With the GPU's timestamps where it has them, as lavapipe does, so that the frame profiler is tested timing, and
-    // ASTC where it samples it, as the headset does, so that textures are tested loading as there.
+    // ASTC where it samples it, as the headset does, so that textures are tested loading as there, and a pipeline cache
+    // where it has one.
     let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
         required_features: adapter.features()
-            & (crate::profiler::FEATURES | crate::textures::FEATURES),
+            & (crate::profiler::FEATURES
+                | crate::textures::FEATURES
+                | crate::pipeline_cache::FEATURES),
         ..Default::default()
     }))
     .expect("the adapter must provide a device");

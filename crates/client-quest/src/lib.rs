@@ -413,6 +413,13 @@ fn android_connection(
     if let Some(label) = label {
         connection.set_echo_test(label, !uncancelled);
     }
+    // The material pipeline's compiled variants are kept beside it, so that each is compiled once.
+    tomori_render::pipeline_cache::keep_in(
+        content
+            .as_deref()
+            .and_then(std::path::Path::parent)
+            .map(|data| data.join("pipelines")),
+    );
     connection.keep_content_in(content);
     (conversation, connection)
 }

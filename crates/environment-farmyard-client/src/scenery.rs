@@ -25,7 +25,7 @@ use tomori_render::models::{Batch, GpuModel, Lamp, Lighting, Renderer};
 use tomori_render::scenery::{Scenery, Target, Views};
 use tomori_render::world::{
     Alpha, EnvironmentLight, Item, ItemId, Layer, Light, LightId, Material, MaterialId, Mobility,
-    RootId, Shading, World,
+    RootId, Shading, Tier, World,
 };
 use wgpu::util::DeviceExt;
 
@@ -370,13 +370,15 @@ struct Drawn {
     materials: Vec<Material>,
     painted: Vec<MaterialId>,
     repainted: usize,
+    /// The tier its materials' variants were compiled for.
+    compiled: Option<Tier>,
 }
 
 impl Drawn {
     fn new(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-        renderer: &Renderer,
+        renderer: &mut Renderer,
         model: &Arc<Model>,
         placement: Mat4,
     ) -> Self {
@@ -392,6 +394,7 @@ impl Drawn {
             materials: model.materials.iter().map(Material::from).collect(),
             painted: Vec::new(),
             repainted: 0,
+            compiled: None,
         }
     }
 
@@ -399,7 +402,7 @@ impl Drawn {
     fn placed(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-        renderer: &Renderer,
+        renderer: &mut Renderer,
         model: &Arc<Model>,
         placements: &[Mat4],
     ) -> Self {
@@ -446,16 +449,35 @@ impl Drawn {
         );
     }
 
-    /// Draw each of its model's materials as `world` says it, as the model pipeline draws it, writing only what changed.
-    fn paint(&mut self, queue: &wgpu::Queue, models: &Renderer, world: &World) {
-        for (index, material) in self.painted.iter().enumerate() {
-            if let Some(material) = world
-                .material(*material)
-                .and_then(tomori_render::materials::model)
-            {
-                self.repainted +=
-                    usize::from(models.set_material(queue, &mut self.model, index, &material));
-            }
+    /// Draw each of its model's materials as `world` says it in its tier, as the material pipeline draws it, writing only
+    /// what changed, its variants compiled first for that tier, once, as the environment loads.
+    fn paint(
+        &mut self,
+        (device, queue): (&wgpu::Device, &wgpu::Queue),
+        models: &mut Renderer,
+        world: &World,
+    ) {
+        let tier = world.tier();
+        if self.compiled != Some(tier) {
+            models.compile(device, &self.model, &self.materials, tier);
+            self.compiled = Some(tier);
+        }
+        let painted = self
+            .painted
+            .iter()
+            .enumerate()
+            .filter_map(|(index, painted)| {
+                world.material(*painted).map(|material| (index, material))
+            });
+        for (index, material) in painted {
+            self.repainted += usize::from(models.set_material(
+                device,
+                queue,
+                &mut self.model,
+                index,
+                material,
+                tier,
+            ));
         }
     }
 
@@ -464,13 +486,13 @@ impl Drawn {
     /// much it then draws.
     fn cull(
         &mut self,
-        queue: &wgpu::Queue,
-        models: &Renderer,
+        (device, queue): (&wgpu::Device, &wgpu::Queue),
+        models: &mut Renderer,
         views: &Views<'_>,
         listed: bool,
     ) -> Tally {
         if let Some((world, _)) = views.world() {
-            self.paint(queue, models, world);
+            self.paint((device, queue), models, world);
         }
         match self.item.zip(views.world()).filter(|_| listed) {
             Some((item, (world, _))) => models.light(
@@ -1026,7 +1048,7 @@ struct Backdrop {
 impl Backdrop {
     fn new(
         target: &Target,
-        models: &Renderer,
+        models: &mut Renderer,
         layout: &wgpu::PipelineLayout,
         sky: &wgpu::ShaderModule,
         chunked: &dyn Fn(&Model) -> Arc<Model>,
@@ -1336,6 +1358,8 @@ pub struct Farmyard {
     /// lit by, each by those listed for it, if `listed`, or by every one.
     lit: Option<Vec<Lamp>>,
     listed: bool,
+    /// The device, which compiles its materials' variants as its tier is first known.
+    device: wgpu::Device,
 }
 
 impl Farmyard {
@@ -1409,42 +1433,42 @@ impl Farmyard {
             (false, wgpu::CompareFunction::LessEqual),
             "Farmyard sky",
         );
-        let models = Renderer::new(device, target.queue, target.format, target.samples);
+        let mut models = Renderer::new(device, target.queue, target.format, target.samples);
         let lighting = lighting();
         models.set_lighting(target.queue, &lighting);
         let yard = Drawn::new(
             device,
             target.queue,
-            &models,
+            &mut models,
             &chunked(&props::model()),
             Mat4::IDENTITY,
         );
         let coop = Drawn::new(
             device,
             target.queue,
-            &models,
+            &mut models,
             &chunked(&coop.model(library)),
             coop::placement(),
         );
-        let backdrop = Backdrop::new(target, &models, &pipeline_layout, &shader, &chunked);
+        let backdrop = Backdrop::new(target, &mut models, &pipeline_layout, &shader, &chunked);
         let plaques = Plaques::new(target);
         let campsite = Drawn::new(
             device,
             target.queue,
-            &models,
+            &mut models,
             &chunked(&campsite::model()),
             Mat4::IDENTITY,
         );
-        let sticks = Drawn::placed(device, target.queue, &models, &stick(), &[]);
-        let logs = Drawn::placed(device, target.queue, &models, &log(), &[]);
+        let sticks = Drawn::placed(device, target.queue, &mut models, &stick(), &[]);
+        let logs = Drawn::placed(device, target.queue, &mut models, &log(), &[]);
         let shingle = Drawn::new(
             device,
             target.queue,
-            &models,
+            &mut models,
             &chunked(&beach::model()),
             Mat4::IDENTITY,
         );
-        let stones = Drawn::placed(device, target.queue, &models, &stones(), &[]);
+        let stones = Drawn::placed(device, target.queue, &mut models, &stones(), &[]);
         let fire = Fire::new(target, &pipeline_layout);
         let trails = Trails::new(target, &pipeline_layout);
         let ferns = Ferns::new(target, &pipeline_layout);
@@ -1474,6 +1498,7 @@ impl Farmyard {
             lamps: Vec::new(),
             lit: None,
             listed: true,
+            device: device.clone(),
         }
     }
 
@@ -1619,7 +1644,7 @@ impl Scenery for Farmyard {
         let Some(first) = drawn.chickens.first() else {
             return;
         };
-        let models = &self.models;
+        let models = &mut self.models;
         let chickens = self.chickens.get_or_insert_with(|| {
             Drawn::of(
                 models.upload(device, queue, first.model()),
@@ -1705,6 +1730,7 @@ impl Scenery for Farmyard {
 
     fn cull(&mut self, queue: &wgpu::Queue, views: &Views<'_>) -> Tally {
         let Self {
+            device,
             models,
             yard,
             coop,
@@ -1753,7 +1779,7 @@ impl Scenery for Farmyard {
             .chain(&mut backdrop.plants)
             .chain([&mut backdrop.stones, &mut backdrop.rock])
         {
-            tally += drawn.cull(queue, models, views, listed);
+            tally += drawn.cull((device, queue), models, views, listed);
         }
         tally += ferns.cull(views, listed);
         // The ferns are placed for the first eye, as they are again when it is prepared.

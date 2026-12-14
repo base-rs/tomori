@@ -410,10 +410,11 @@ pub const RETRY_FRAMES: u32 = 144;
 
 /// What became of one of a scenery's textures.
 #[derive(Debug)]
-enum State {
+enum State<T> {
     /// No source has it yet: looked for again in this many frames; and whether the log said so.
     Waiting(u32, bool),
-    Loaded(wgpu::TextureView),
+    /// Loaded, as what its loader made of it.
+    Loaded(T),
     /// A source has it, but it cannot be loaded, as on a device that cannot sample its format: never looked for again.
     Refused,
 }
@@ -421,13 +422,14 @@ enum State {
 /// The textures a scenery draws, by asset, loaded from the program's library as they arrive in its sources, such as
 /// the client's cache of what its server serves: at most one a frame, each that no source has yet looked for again every
 /// [`RETRY_FRAMES`], and one that cannot be loaded never again. Until one is loaded, what it is for is drawn without it.
-/// A frame once each is loaded or refused, or with none due, allocates nothing.
-pub struct Resident {
-    textures: Vec<(AssetRef, State)>,
+/// Each is kept as what loading it made: a texture of its own, by default, or, for the material pipeline, its layer of
+/// an environment's texture array. A frame once each is loaded or refused, or with none due, allocates nothing.
+pub struct Resident<T = wgpu::TextureView> {
+    textures: Vec<(AssetRef, State<T>)>,
 }
 
-impl Resident {
-    /// `assets`, none loaded, each to be looked for at the next [`Self::poll`] in turn.
+impl<T> Resident<T> {
+    /// `assets`, none loaded, each to be looked for at the next poll in turn.
     pub fn new(assets: impl IntoIterator<Item = AssetRef>) -> Self {
         Self {
             textures: assets
@@ -437,9 +439,15 @@ impl Resident {
         }
     }
 
-    /// Once a frame: look for the first texture due, in `library`, and load it for `device`, saying whether it loaded
-    /// one; refused, the log says why, and missing, the log says so once.
-    pub fn poll(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, library: &Library) -> bool {
+    /// Once a frame: look for the first texture due, in `library`, decode it for a device with `features`, and keep
+    /// what `load` makes of it, saying whether it loaded one; refused, by its decoder or by `load`, the log says why,
+    /// and missing, the log says so once.
+    pub fn poll_with(
+        &mut self,
+        features: wgpu::Features,
+        library: &Library,
+        load: impl FnOnce(&AssetRef, Decoded) -> Result<T, Error>,
+    ) -> bool {
         let mut due = None;
         for (index, (_, state)) in self.textures.iter_mut().enumerate() {
             if let State::Waiting(frames, _) = state {
@@ -468,11 +476,8 @@ impl Resident {
                 log::warn!("Texture {} is not loaded: {error}", asset.path());
                 State::Refused
             }
-            Ok(bytes) => match decode(&bytes, device.features()) {
-                Ok(decoded) => {
-                    let texture = upload(device, queue, &decoded);
-                    State::Loaded(texture.create_view(&wgpu::TextureViewDescriptor::default()))
-                }
+            Ok(bytes) => match decode(&bytes, features).and_then(|decoded| load(asset, decoded)) {
+                Ok(loaded) => State::Loaded(loaded),
                 Err(error) => {
                     log::warn!("Texture {} is not loaded: {error}", asset.path());
                     State::Refused
@@ -482,10 +487,10 @@ impl Resident {
         matches!(self.textures[index].1, State::Loaded(_))
     }
 
-    /// The texture `digest` names, if it is loaded.
-    pub fn get(&self, digest: Digest) -> Option<&wgpu::TextureView> {
+    /// What the texture `digest` names was loaded as, if it is loaded.
+    pub fn get(&self, digest: Digest) -> Option<&T> {
         self.textures.iter().find_map(|(asset, state)| match state {
-            State::Loaded(view) if asset.digest() == digest => Some(view),
+            State::Loaded(loaded) if asset.digest() == digest => Some(loaded),
             _ => None,
         })
     }
@@ -496,6 +501,19 @@ impl Resident {
             .textures
             .iter()
             .any(|(_, state)| matches!(state, State::Waiting(..)))
+    }
+}
+
+impl Resident {
+    /// Once a frame: look for the first texture due, in `library`, and load it for `device` as a texture of its own,
+    /// saying whether it loaded one; refused, the log says why, and missing, the log says so once.
+    pub fn poll(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, library: &Library) -> bool {
+        self.poll_with(device.features(), library, |_, decoded| {
+            Ok(
+                upload(device, queue, &decoded)
+                    .create_view(&wgpu::TextureViewDescriptor::default()),
+            )
+        })
     }
 }
 

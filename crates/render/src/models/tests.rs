@@ -184,7 +184,7 @@ fn even() -> Lighting {
 fn a_skinned_model_is_drawn_where_its_joints_put_it() {
     test_gpu::with(|test_gpu::Gpu { device, queue, .. }| {
         let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
-        let renderer = Renderer::new(&device, &queue, wgpu::TextureFormat::Rgba8Unorm, 1);
+        let mut renderer = Renderer::new(&device, &queue, wgpu::TextureFormat::Rgba8Unorm, 1);
         renderer.set_lighting(&queue, &even());
         let model = arm();
         let gpu = renderer.upload(&device, &queue, &model);
@@ -358,12 +358,18 @@ fn instances_are_drawn_together_and_hidden_nodes_and_what_lies_outside_the_revea
         );
         // Its material drawn as a render world says it: as it is, nothing is written, and another colour draws so.
         let mut gpu = gpu;
-        assert!(!renderer.set_material(&queue, &mut gpu, 0, &model.materials[0]));
-        assert!(!renderer.set_material(&queue, &mut gpu, 1, &model.materials[0]));
-        let mut black = model.materials[0].clone();
-        black.base_color = Vec4::new(0.0, 0.0, 0.0, 1.0);
-        black.emissive = Vec3::ZERO;
-        assert!(renderer.set_material(&queue, &mut gpu, 0, &black));
+        let described = tomori_world::Material::from(&model.materials[0]);
+        let high = tomori_world::Tier::High;
+        assert!(!renderer.set_material(&device, &queue, &mut gpu, 0, &described, high));
+        assert!(!renderer.set_material(&device, &queue, &mut gpu, 1, &described, high));
+        let black = described
+            .clone()
+            .with_base_color(Vec4::new(0.0, 0.0, 0.0, 1.0))
+            .with_emissive(Vec3::ZERO);
+        assert!(renderer.set_material(&device, &queue, &mut gpu, 0, &black, high));
+        // One the material pipeline does not draw is left as it was.
+        let unlit = tomori_world::Material::new(tomori_world::Shading::Unlit);
+        assert!(!renderer.set_material(&device, &queue, &mut gpu, 0, &unlit, high));
         let darkened = render(&device, &queue, 4, |pass| {
             renderer.draw(pass, 0, &gpu, &batch)
         });
@@ -373,7 +379,7 @@ fn instances_are_drawn_together_and_hidden_nodes_and_what_lies_outside_the_revea
             pixels[at..at + 3].to_vec()
         };
         assert!(at(&darkened, 0.25, 0.45).iter().all(|channel| *channel < 8));
-        assert!(renderer.set_material(&queue, &mut gpu, 0, &model.materials[0]));
+        assert!(renderer.set_material(&device, &queue, &mut gpu, 0, &described, high));
         let again = render(&device, &queue, 4, |pass| {
             renderer.draw(pass, 0, &gpu, &batch)
         });
@@ -420,7 +426,7 @@ fn a_texture_s_mipmaps_average_it_down_to_a_texel() {
 fn a_textured_model_read_from_a_file_is_drawn() {
     test_gpu::with(|test_gpu::Gpu { device, queue, .. }| {
         let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
-        let renderer = Renderer::new(&device, &queue, wgpu::TextureFormat::Rgba8Unorm, 1);
+        let mut renderer = Renderer::new(&device, &queue, wgpu::TextureFormat::Rgba8Unorm, 1);
         let model = Arc::new(
             tomori_assets::read(
                 &tomori_assets::testing::Glb::arm().bytes(),
@@ -589,7 +595,7 @@ fn only_instances_the_eyes_may_see_are_drawn_and_closed_primitives_without_their
 fn each_piece_is_lit_by_the_lamps_listed_for_it_as_it_is_by_every_lamp() {
     test_gpu::with(|test_gpu::Gpu { device, queue, .. }| {
         let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
-        let renderer = Renderer::new(&device, &queue, wgpu::TextureFormat::Rgba8Unorm, 4);
+        let mut renderer = Renderer::new(&device, &queue, wgpu::TextureFormat::Rgba8Unorm, 4);
         // A dim ambient, a warm lamp by the left box, a cool one by the right and one far behind both.
         let lamps = [
             Lamp::new(Vec3::new(0.0, 1.2, 1.0), 2.0, Vec3::new(1.0, 0.6, 0.2)),
@@ -735,3 +741,5 @@ fn a_piece_s_lamps_are_packed_as_a_mask_with_a_byte_of_light_each() {
         lamps(&(0..64).map(|lamp| (lamp, 1.0)).collect::<Vec<_>>())
     );
 }
+
+mod materials;
