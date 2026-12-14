@@ -10,7 +10,10 @@
 //! samples of it, `tomori_world::Material::features`: the model's own texture, and its layer's base colour and normal
 //! map, each from the environment's texture arrays and laid by its own coordinates, a mesh's set, top-down or each
 //! face's plane ([`Mode`]), a normal map along a tangent frame from screen-space derivatives; and, where its tier samples
-//! none of a texture or it has not arrived, its mean. Every variant a scenery's materials need is compiled as it loads,
+//! none of a texture or it has not arrived, its mean. A layered surface's variant blends up to [`LAYERS`] layers by the
+//! mesh's layer weights: in Low each layer's mean by the weights at each vertex, and above it the strongest at each
+//! pixel, each read by its own coordinates, meeting by their heights. Every variant a scenery's materials need is
+//! compiled as it loads,
 //! [`Renderer::compile`], through the device's [`PipelineCache`] where it has one, and every material's parameters are
 //! in one storage buffer.
 //!
@@ -26,7 +29,7 @@ use bytemuck::{Pod, Zeroable};
 use glam::{Mat4, Vec2, Vec3, Vec4};
 use tomori_assets::bounds::{self, Aabb, Extent, Frustum, Tally};
 use tomori_assets::{AssetRef, Digest, INFLUENCES, Instance, Library, Model, Texture};
-use tomori_world::material::{Coordinates, Input, TextureInput};
+use tomori_world::material::{Coordinates, Features, Input, Surface, TextureInput, Transition};
 use tomori_world::{Material, Tier};
 use wgpu::util::DeviceExt;
 
@@ -288,12 +291,34 @@ pub struct Shader {
     pub normal: Option<Mode>,
     /// Whether its normal map is read where its base colour is, by the same coordinates, so that they are found once.
     pub shared: bool,
+    /// How many layers of a layered surface it blends by the mesh's layer weights, at most [`LAYERS`]: none for one
+    /// layer, drawn as above.
+    pub layers: u8,
+    /// How many of them each pixel samples, the strongest by their weights: none draws each by its mean, blended at each
+    /// vertex, as Low does, and as every tier does until their textures have arrived.
+    pub sampled: u8,
+    /// Whether its layers meet by their heights, each base colour's alpha, rather than cross-faded by their weights.
+    pub heights: bool,
+    /// Whether a layer is read by a mesh's texture coordinate set, which a mesh without it reads by each face's plane.
+    pub layer_sets: bool,
 }
+
+/// The most layers the material pipeline blends: as many as one set of a mesh's layer weights holds, and as many as
+/// every tier's budget keeps (`tomori_world::TierBudget::layers`).
+pub const LAYERS: usize = 4;
 
 impl Shader {
     /// Whether it reads a mesh's texture coordinate sets, its surface stream.
     fn reads_sets(self) -> bool {
-        self.own || self.color == Some(Mode::Set) || self.normal == Some(Mode::Set)
+        self.own
+            || self.color == Some(Mode::Set)
+            || self.normal == Some(Mode::Set)
+            || self.layer_sets
+    }
+
+    /// Whether it reads a mesh's layer weights, its weights stream: a layered surface's of more than one layer.
+    fn reads_weights(self) -> bool {
+        self.layers > 1
     }
 
     /// As it draws a primitive with the texture coordinate sets `sets`, set `n` by bit `n`, its textures read by set
@@ -307,6 +332,23 @@ impl Shader {
         Self {
             color: laid(self.color, read[0]),
             normal: laid(self.normal, read[1]),
+            // A layer reads the first two sets alone.
+            layer_sets: self.layer_sets && sets & 0b11 != 0,
+            ..self
+        }
+    }
+
+    /// As it draws a primitive that carries layer weights, `weighted`, or not: a layered surface on one that does not is
+    /// drawn as its first layer alone, by its mean, as each vertex's weights would be all its.
+    fn for_weights(self, weighted: bool) -> Self {
+        if weighted || self.layers <= 1 {
+            return self;
+        }
+        Self {
+            layers: 1,
+            sampled: 0,
+            heights: false,
+            layer_sets: false,
             ..self
         }
     }
@@ -322,6 +364,31 @@ struct Key {
     revealed: bool,
 }
 
+/// One layer of a layered material's parameters, as the shader reads them.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
+struct LayerParameters {
+    /// Its base colour's factor, linear RGB, and its normal map's scale.
+    factor: [f32; 4],
+    /// Its base colour where it is not sampled, its factor times its texture's mean, and its mean height.
+    reference: [f32; 4],
+    /// How its base colour texture is read, as [`read`] says, with the coordinates it is read by, as the shader numbers
+    /// them, third in its offset, none where it is not read.
+    color: [[f32; 4]; 3],
+    /// How its normal map is read, the same.
+    normal: [[f32; 4]; 3],
+}
+
+impl LayerParameters {
+    /// White, half high, reading no texture.
+    const PLAIN: Self = Self {
+        factor: [1.0; 4],
+        reference: [1.0, 1.0, 1.0, 0.5],
+        color: UNREAD,
+        normal: UNREAD,
+    };
+}
+
 /// A material's parameters, as the shader reads them from the environment's storage buffer.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
@@ -335,6 +402,10 @@ struct Parameters {
     color: [[f32; 4]; 3],
     /// How its normal map is read, the same, with the map's scale beside its offset.
     normal: [[f32; 4]; 3],
+    /// A layered material's: the depth over which its layers meet by their heights.
+    layered: [f32; 4],
+    /// A layered material's layers, the most prominent first.
+    layers: [LayerParameters; LAYERS],
 }
 
 /// How a texture input is read, as nothing reads it.
@@ -347,6 +418,8 @@ impl Parameters {
         emissive: [0.0; 4],
         color: UNREAD,
         normal: UNREAD,
+        layered: [0.0; 4],
+        layers: [LayerParameters::PLAIN; LAYERS],
     };
 
     /// A model's own material: its base colour, and its emission with whether it is masked.
@@ -409,7 +482,9 @@ fn set_of<T>(input: &TextureInput<T>) -> u8 {
 
 /// What a material is drawn with in `tier`, its textures' layers found by `resident`: its parameters, the variant that
 /// draws it, and the sets its base colour and normal map are read by; or none if the material pipeline does not draw
-/// it. A texture its tier does not sample, or that has not arrived, is drawn by its mean times its factor.
+/// it. A texture its tier does not sample, or that has not arrived, is drawn by its mean times its factor, a base
+/// colour's alpha being its height, not its coverage. A layered surface of more than one layer its tier keeps is drawn
+/// as [`layered`] says.
 fn chosen(
     material: &Material,
     tier: Tier,
@@ -417,13 +492,30 @@ fn chosen(
     resident: impl Fn(Digest, Map) -> Option<u32>,
 ) -> Option<(Parameters, Shader, [u8; 2])> {
     let drawn = crate::materials::model(material)?;
-    let maps = material.features(tier).variant.maps;
+    let features = material.features(tier);
+    let maps = features.variant.maps;
     let layer = material.layer();
     let mut parameters = Parameters::own(&drawn);
     let mut shader = Shader {
         own,
         ..Shader::default()
     };
+    if let Surface::Layered {
+        layers, transition, ..
+    } = &material.surface
+        && features.variant.layers > 1
+    {
+        let kept = &layers[..features.variant.layers.min(LAYERS)];
+        layered(
+            kept,
+            *transition,
+            &features,
+            &resident,
+            &mut parameters,
+            &mut shader,
+        );
+        return Some((parameters, shader, [0; 2]));
+    }
     let mut sets = [0; 2];
     if let Input::Texture(input) = &layer.base_color {
         match sampled(input, Map::Color, maps.base_color, &resident) {
@@ -433,8 +525,9 @@ fn chosen(
                 sets[0] = set_of(input);
             }
             None => {
-                parameters.base_color =
-                    (Vec4::from(parameters.base_color) * input.texture.mean).to_array();
+                parameters.base_color = (Vec4::from(parameters.base_color)
+                    * input.texture.mean.truncate().extend(1.0))
+                .to_array();
             }
         }
     }
@@ -456,6 +549,65 @@ fn chosen(
         && shader.color == shader.normal
         && laid_alike(parameters.color) == laid_alike(parameters.normal);
     Some((parameters, shader, sets))
+}
+
+/// Draw the layers `kept` of a layered surface, meeting as `transition` says, in a tier that samples them as `features`
+/// says, their textures' layers found by `resident`, into `parameters` and `shader`: each layer by its base colour's
+/// factor and normal map's scale, its mean, its factor times its base colour texture's, and its mean height, the
+/// texture's alpha's, or its own; each map its tier samples and has arrived read by its coordinates. Until at least one
+/// layer's base colour has arrived, none is sampled, and each is drawn by its mean, blended at each vertex, as in Low.
+fn layered(
+    kept: &[tomori_world::material::Layer],
+    transition: Transition,
+    features: &Features,
+    resident: &impl Fn(Digest, Map) -> Option<u32>,
+    parameters: &mut Parameters,
+    shader: &mut Shader,
+) {
+    let maps = features.variant.maps;
+    let sampling = features.variant.sampled > 0;
+    parameters.base_color = [1.0, 1.0, 1.0, parameters.base_color[3]];
+    parameters.layered[0] = match transition {
+        Transition::Height { depth } => depth,
+        Transition::Blend => 0.0,
+    };
+    let mut arrived = false;
+    for (layer, out) in kept.iter().zip(&mut parameters.layers) {
+        let factor = layer.base_color.factor().truncate();
+        out.factor = factor.extend(layer.normal.factor()).to_array();
+        out.reference = match &layer.base_color {
+            Input::Texture(input) => {
+                (factor * input.texture.mean.truncate()).extend(input.texture.mean.w)
+            }
+            _ => factor.extend(layer.height.factor()),
+        }
+        .to_array();
+        let number = |mode: Mode| Mode::number(Some(mode)) as f32;
+        if let Input::Texture(input) = &layer.base_color
+            && let Some((mode, index)) =
+                sampled(input, Map::Color, maps.base_color && sampling, resident)
+        {
+            out.color = read(input, index);
+            out.color[2][2] = number(mode);
+            shader.layer_sets |= mode == Mode::Set;
+            arrived = true;
+        }
+        if let Input::Texture(input) = &layer.normal
+            && let Some((mode, index)) =
+                sampled(input, Map::Normal, maps.normal && sampling, resident)
+        {
+            out.normal = read(input, index);
+            out.normal[2][2] = number(mode);
+            shader.layer_sets |= mode == Mode::Set;
+        }
+    }
+    shader.layers = kept.len() as u8;
+    if arrived {
+        shader.sampled = features.variant.sampled.min(kept.len()) as u8;
+        shader.heights = features.variant.height_transition;
+    } else {
+        shader.layer_sets = false;
+    }
 }
 
 /// One piece as its shader reads it: where its node is; where its joint matrices begin, whether it is skinned, a number
@@ -506,7 +658,8 @@ struct Pipelines {
 
 /// A primitive on the GPU, with how far it reaches: where its vertices and its indices begin in its model's buffers,
 /// its triangles in closed parts first, its material hiding what is behind them, then the rest; its material; the
-/// texture coordinate sets it carries, set `n` by bit `n`, and whether it is skinned; and the pipelines that draw it.
+/// texture coordinate sets it carries, set `n` by bit `n`, whether it carries layer weights and whether it is skinned;
+/// and the pipelines that draw it.
 struct GpuPrimitive {
     base: i32,
     first: u32,
@@ -516,6 +669,8 @@ struct GpuPrimitive {
     material: Option<usize>,
     extent: Extent,
     sets: u8,
+    /// Whether it carries layer weights.
+    weighted: bool,
     skinned: bool,
     pipelines: Pipelines,
 }
@@ -530,7 +685,7 @@ struct Drawn {
 }
 
 /// A model on the GPU: every primitive's vertices in one buffer for each stream, position, shading, its texture
-/// coordinate sets if it has any and its skin if it has one, and its indices in another, so that drawing one after
+/// coordinate sets if it has any, its skin if it has one and its first set of layer weights if it has any, and its indices in another, so that drawing one after
 /// another, as the chunks of a scenery's ground are, changes none; its primitives, by mesh; where its materials begin in
 /// the environment's buffer, the plain white one first, how each is drawn, and each one's own texture's binding.
 pub struct GpuModel {
@@ -538,6 +693,7 @@ pub struct GpuModel {
     shading: wgpu::Buffer,
     sets: Option<wgpu::Buffer>,
     skin: Option<wgpu::Buffer>,
+    weights: Option<wgpu::Buffer>,
     indices: wgpu::Buffer,
     primitives: Vec<GpuPrimitive>,
     meshes: Vec<Range<usize>>,
@@ -857,7 +1013,7 @@ fn texture(dimension: wgpu::TextureViewDimension) -> wgpu::BindingType {
 
 const SAMPLER: wgpu::BindingType = wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering);
 
-/// The vertex streams' layouts, at their slots: position, shading, texture coordinate sets and skin.
+/// The vertex streams' layouts, at their slots: position, shading, texture coordinate sets, skin and layer weights.
 const POSITION: wgpu::VertexBufferLayout<'static> = wgpu::VertexBufferLayout {
     array_stride: size_of::<[f32; 3]>() as u64,
     step_mode: wgpu::VertexStepMode::Vertex,
@@ -873,6 +1029,11 @@ const SETS: wgpu::VertexBufferLayout<'static> = wgpu::VertexBufferLayout {
     step_mode: wgpu::VertexStepMode::Vertex,
     attributes: &wgpu::vertex_attr_array![3 => Float32x4, 4 => Float32x4],
 };
+const WEIGHTS: wgpu::VertexBufferLayout<'static> = wgpu::VertexBufferLayout {
+    array_stride: size_of::<[u8; 4]>() as u64,
+    step_mode: wgpu::VertexStepMode::Vertex,
+    attributes: &wgpu::vertex_attr_array![9 => Unorm8x4],
+};
 const SKIN: wgpu::VertexBufferLayout<'static> = wgpu::VertexBufferLayout {
     array_stride: size_of::<Skin>() as u64,
     step_mode: wgpu::VertexStepMode::Vertex,
@@ -880,6 +1041,19 @@ const SKIN: wgpu::VertexBufferLayout<'static> = wgpu::VertexBufferLayout {
         5 => Uint16x4, 6 => Uint16x4, 7 => Float32x4, 8 => Float32x4
     ],
 };
+
+/// The vertex shader's entry point for each set of streams a pipeline reads, by whether it is skinned, then whether it
+/// reads layer weights, then whether it reads texture coordinate sets.
+const VERTEX: [&str; 8] = [
+    "model_vertex",
+    "surface_model_vertex",
+    "layered_model_vertex",
+    "layered_surface_model_vertex",
+    "skinned_model_vertex",
+    "skinned_surface_model_vertex",
+    "skinned_layered_model_vertex",
+    "skinned_layered_surface_model_vertex",
+];
 
 /// How many materials the environment's buffer holds before it grows.
 const MATERIALS: usize = 64;
@@ -1140,18 +1314,18 @@ impl Renderer {
             closed,
             revealed,
         } = key;
-        let sets = shader.reads_sets();
-        let vertex = match (skinned, sets) {
-            (false, false) => "model_vertex",
-            (false, true) => "surface_model_vertex",
-            (true, false) => "skinned_model_vertex",
-            (true, true) => "skinned_surface_model_vertex",
-        };
+        let (sets, weights) = (shader.reads_sets(), shader.reads_weights());
+        let vertex =
+            VERTEX[usize::from(skinned) * 4 + usize::from(weights) * 2 + usize::from(sets)];
         let constants = [
             ("own_texture", f64::from(u8::from(shader.own))),
             ("color_coordinates", Mode::number(shader.color)),
             ("normal_coordinates", Mode::number(shader.normal)),
             ("shared_coordinates", f64::from(u8::from(shader.shared))),
+            ("layer_count", f64::from(shader.layers)),
+            ("layers_sampled", f64::from(shader.sampled)),
+            ("height_blend", f64::from(u8::from(shader.heights))),
+            ("layer_sets", f64::from(u8::from(shader.layer_sets))),
         ];
         let compilation_options = wgpu::PipelineCompilationOptions {
             constants: &constants,
@@ -1169,6 +1343,7 @@ impl Renderer {
                     Some(SHADING),
                     sets.then_some(SETS),
                     skinned.then_some(SKIN),
+                    weights.then_some(WEIGHTS),
                 ],
             },
             fragment: Some(wgpu::FragmentState {
@@ -1215,7 +1390,10 @@ impl Renderer {
         primitive: &GpuPrimitive,
         drawn: &Drawn,
     ) -> Pipelines {
-        let shader = drawn.shader.for_sets(primitive.sets, drawn.sets);
+        let shader = drawn
+            .shader
+            .for_sets(primitive.sets, drawn.sets)
+            .for_weights(primitive.weighted);
         let mut key = Key {
             shader,
             skinned: primitive.skinned,
@@ -1457,6 +1635,7 @@ impl Renderer {
         let mut shading: Vec<Shading> = Vec::new();
         let mut sets: Vec<[[f32; 2]; 4]> = Vec::new();
         let mut skin: Vec<Skin> = Vec::new();
+        let mut weights: Vec<[u8; 4]> = Vec::new();
         let mut indices: Vec<u32> = Vec::new();
         let meshes = model
             .meshes
@@ -1501,6 +1680,19 @@ impl Renderer {
                         joints: primitive.joints.get(index).copied().unwrap_or_default(),
                         weights: primitive.weights.get(index).copied().unwrap_or_default(),
                     }));
+                    // Without weights, all of each vertex's on its first layer.
+                    let layered = primitive
+                        .layer_weights
+                        .first()
+                        .map_or(&[][..], Vec::as_slice);
+                    weights.extend((0..count).map(|index| {
+                        layered
+                            .get(index)
+                            .copied()
+                            .unwrap_or(Vec4::X)
+                            .to_array()
+                            .map(|weight| (weight.clamp(0.0, 1.0) * 255.0).round() as u8)
+                    }));
                     // The triangles of its closed parts first, if its material hides what is behind them.
                     let closed = if bounds::opaque(model, primitive.material) {
                         primitive.closed_triangles()
@@ -1524,6 +1716,10 @@ impl Renderer {
                         sets: (0..tomori_assets::TEXTURE_COORDINATE_SETS)
                             .filter(|set| !primitive.texture_coordinate_set(*set).is_empty())
                             .fold(0, |sets, set| sets | 1 << set),
+                        weighted: primitive
+                            .layer_weights
+                            .first()
+                            .is_some_and(|weights| !weights.is_empty()),
                         skinned: !primitive.joints.is_empty(),
                         pipelines: Pipelines::default(),
                     });
@@ -1551,6 +1747,7 @@ impl Renderer {
         let any_sets = primitives.iter().any(|primitive| primitive.sets != 0)
             || drawn.iter().any(|drawn| drawn.shader.own);
         let skinned = primitives.iter().any(|primitive| primitive.skinned);
+        let weighted = primitives.iter().any(|primitive| primitive.weighted);
         let buffer = |label, contents: &[u8], usage| {
             // Never empty, as a buffer bound must not be.
             let mut bytes = contents.to_vec();
@@ -1577,6 +1774,13 @@ impl Renderer {
                 )
             }),
             skin: skinned.then(|| buffer("Model skin", bytemuck::cast_slice(&skin), vertices)),
+            weights: weighted.then(|| {
+                buffer(
+                    "Model layer weights",
+                    bytemuck::cast_slice(&weights),
+                    vertices,
+                )
+            }),
             indices: buffer(
                 "Model indices",
                 bytemuck::cast_slice(&indices),
@@ -1898,6 +2102,9 @@ impl Renderer {
         }
         if let Some(skin) = &model.skin {
             pass.set_vertex_buffer(3, skin.slice(..));
+        }
+        if let Some(weights) = &model.weights {
+            pass.set_vertex_buffer(4, weights.slice(..));
         }
         pass.set_index_buffer(model.indices.slice(..), wgpu::IndexFormat::Uint32);
         // Cut off by the reveal sphere, a closed part is open: what is inside it shows.

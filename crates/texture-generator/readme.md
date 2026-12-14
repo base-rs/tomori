@@ -1,6 +1,6 @@
 # `tomori-texture-generator`
 
-[Tomori](https://github.com/base-rs/tomori)'s tiling surface textures, generated in code from a seed: earth, stone and bark, each a base colour and a tangent-space normal map, seamless, with every mip level down to one texel made in linear light, compressed to ASTC's 4×4 blocks, which the Quest's GPU samples, and to BC7, which desktop GPUs sample, each written as KTX2.
+[Tomori](https://github.com/base-rs/tomori)'s tiling surface textures, generated in code from a seed: earth, stone, bark, grass, gravel and moss, each a base colour, its alpha the surface's height, for blending layers by their heights, and a tangent-space normal map, seamless, with every mip level down to one texel made in linear light, compressed to ASTC's 4×4 blocks, which the Quest's GPU samples, and to BC7, which desktop GPUs sample, each written as KTX2.
 
 Everything is made from integer hashes and arithmetic, never the platform's transcendental functions, so the same recipe gives the same bytes on every machine, and a texture can be named in code by the digest of its bytes, as Tomori's content store serves it.
 

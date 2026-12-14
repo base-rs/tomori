@@ -56,6 +56,9 @@ pub struct Environment {
     navmesh: Option<Arc<tomori_environment::navmesh::Navmesh>>,
     /// The assets it serves by digest, to every connection that presents it at its version. See `design/content.md`.
     assets: Vec<crate::content::ServedAsset>,
+    /// The materials its scenery draws, each by its name, whose census the server warns of as it is offered. See
+    /// `design/rendering.md`.
+    materials: Vec<(String, tomori_world::Material)>,
 }
 
 /// The lowest and highest an environment may have the agent hover as it comes to someone, in metres above the space's
@@ -405,11 +408,12 @@ impl fmt::Debug for Environment {
             .field("follow_height", &self.follow_height)
             .field("navmesh", &self.navmesh)
             .field("assets", &self.assets)
+            .field("materials", &self.materials.len())
             .finish()
     }
 }
 
-/// Equal when they offer the same identifier, label, version, instructions, anchors, walls, solids, ground and assets, and the same server side, which is the same one rather than one like it.
+/// Equal when they offer the same identifier, label, version, instructions, anchors, walls, solids, ground, assets and materials, and the same server side, which is the same one rather than one like it.
 impl PartialEq for Environment {
     fn eq(&self, other: &Self) -> bool {
         self.id == other.id
@@ -427,6 +431,7 @@ impl PartialEq for Environment {
             && self.follow_height == other.follow_height
             && self.navmesh == other.navmesh
             && self.assets == other.assets
+            && self.materials == other.materials
             && match (&self.side, &other.side) {
                 (Some(side), Some(other)) => Arc::ptr_eq(side, other),
                 (None, None) => true,
@@ -458,6 +463,7 @@ impl Environment {
             follow_height: None,
             navmesh: None,
             assets: Vec::new(),
+            materials: Vec::new(),
         }
     }
 
@@ -1037,6 +1043,48 @@ impl Environment {
     /// The assets it serves by digest, in the order it declared them.
     pub fn assets(&self) -> &[crate::content::ServedAsset] {
         &self.assets
+    }
+
+    /// The environment, its scenery drawing `material`, named `name`, so that as it is offered the server warns of it
+    /// where a tier draws less of it than it declares: dropping its faintest layers past the tier's budget, or reading
+    /// more than the tier affords, as `tomori_world::Census` counts them. Its clients draw what they draw whatever it
+    /// declares; this is what the server checks. See `design/rendering.md`.
+    ///
+    /// ```
+    /// use tomori_server::Environment;
+    /// use tomori_world::{Material, Shading};
+    ///
+    /// let garden = Environment::new("garden", "Garden").with_material("lawn", Material::new(Shading::Stylised));
+    /// assert_eq!(garden.materials()[0].0, "lawn");
+    /// ```
+    pub fn with_material(
+        mut self,
+        name: impl Into<String>,
+        material: tomori_world::Material,
+    ) -> Self {
+        self.materials.push((name.into(), material));
+        self
+    }
+
+    /// The materials its scenery draws, each by its name, in the order it declared them.
+    pub fn materials(&self) -> &[(String, tomori_world::Material)] {
+        &self.materials
+    }
+
+    /// Warn, in the log, of each of its materials that a tier draws less of than it declares, or over the tier's
+    /// budget, as its census finds them, saying how many it warned of.
+    pub(crate) fn warn_of_materials(&self) -> usize {
+        let census = tomori_world::Census::of(self.materials.iter().map(|(_, material)| material));
+        let names: Vec<&str> = self
+            .materials
+            .iter()
+            .map(|(name, _)| name.as_str())
+            .collect();
+        let warnings = census.warnings(&names);
+        for warning in &warnings {
+            log::warn!("The environment {}: {warning}.", self.id);
+        }
+        warnings.len()
     }
 
     /// Its walkable ground, in its own coordinates, if it gives it.
@@ -2294,5 +2342,52 @@ mod tests {
         assert_eq!(tomoris().instructions(SKY), "");
         // None is offered until an application registers it.
         assert_eq!(Environments::default(), Environments::new([]));
+    }
+
+    /// An environment's materials are named in the log where a tier drops their faintest layers or reads more of them
+    /// than it affords, as the server offers it, and nothing is said of those within every tier's budget.
+    #[test]
+    fn the_server_warns_of_an_environment_s_material_over_a_tier_s_budget_as_it_is_offered() {
+        use tomori_world::material::{Layer, Transition, WeightSource};
+        use tomori_world::{Coordinates, Input, Material, Shading, Surface, TextureReference};
+        let layer = |name: &str| {
+            Layer::DEFAULT.with_base_color(Input::texture(
+                TextureReference::new(tomori_assets::Digest::of(name.as_bytes()), glam::Vec4::ONE),
+                Coordinates::TopDown,
+                2.0,
+                glam::Vec4::ONE,
+            ))
+        };
+        let layered = |names: &[&str]| {
+            Material::new(Shading::Stylised).with_surface(Surface::Layered {
+                layers: names.iter().copied().map(layer).collect(),
+                weights: WeightSource::Vertex,
+                transition: Transition::Height { depth: 0.2 },
+            })
+        };
+        let garden = Environment::new("overgrown-garden", "Garden")
+            .with_material("lawn", layered(&["grass", "clover"]))
+            .with_material(
+                "beds",
+                layered(&["soil", "bark", "gravel", "moss", "straw"]),
+            );
+        assert_eq!(garden.materials().len(), 2);
+        assert_ne!(garden, Environment::new("overgrown-garden", "Garden"));
+        let watch = crate::test_log::watch("The environment overgrown-garden:");
+        // Once a tier, each time it is offered.
+        assert_eq!(garden.warn_of_materials(), 3);
+        let warnings: Vec<(log::Level, String)> = watch.records();
+        assert_eq!(warnings.len(), 3, "{warnings:#?}");
+        assert_eq!(warnings[0].0, log::Level::Warn);
+        assert_eq!(
+            warnings[0].1,
+            "The environment overgrown-garden: the material beds drops its faintest layer 5 in low, past the tier's budget of 4 layers."
+        );
+        // Within every budget, nothing.
+        let fitting =
+            Environment::new("tidy-garden", "Garden").with_material("lawn", layered(&["grass"]));
+        let watch = crate::test_log::watch("The environment tidy-garden:");
+        assert_eq!(fitting.warn_of_materials(), 0);
+        assert!(!watch.seen());
     }
 }

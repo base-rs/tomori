@@ -1,8 +1,8 @@
 // Released under the MIT License.
 // Copyright, 2026, by Samuel Williams.
 
-//! Generate each surface, say how long it took and how large each format is, and write its base colour and normal map,
-//! each tiled two by two so that any edge would show, as PNGs into the folder given, or the current one:
+//! Generate each surface, say how long it took and how large each format is, and write its base colour, opaque, and
+//! normal map, each tiled two by two so that any edge would show, as PNGs into the folder given, or the current one:
 //! `cargo run --release -p tomori-texture-generator --example sheet -- FOLDER [SIZE]`.
 use std::time::Instant;
 
@@ -14,6 +14,8 @@ fn tiled(chain: &Chain, path: &std::path::Path) {
     for (x, y, pixel) in image.enumerate_pixels_mut() {
         let at = (((y % height) * width + x % width) * 4) as usize;
         pixel.0.copy_from_slice(&chain.levels[0][at..at + 4]);
+        // A base colour's alpha is its height, not its coverage.
+        pixel.0[3] = 255;
     }
     image.save(path).expect("the picture is written");
 }

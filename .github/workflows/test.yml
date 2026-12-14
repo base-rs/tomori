@@ -105,6 +105,8 @@ jobs:
           TOMORI_REQUIRE_MODELS: 1
           # Fail the spectator's recording test, rather than skipping it, if ffmpeg or ffprobe is missing.
           TOMORI_REQUIRE_FFMPEG: 1
+          # Keep the farmyard's textures once generated, so that each test process serving them reads them rather than generating them again.
+          TOMORI_GENERATED_TEXTURES: ${{ runner.temp }}/generated-textures
         run: |
           cargo nextest run --workspace --all-targets --locked --profile ci
           cargo test --workspace --doc --locked
@@ -123,6 +125,7 @@ jobs:
           TOMORI_REQUIRE_GPU: 1
           TOMORI_REQUIRE_MODELS: 1
           TOMORI_REQUIRE_FFMPEG: 1
+          TOMORI_GENERATED_TEXTURES: ${{ runner.temp }}/generated-textures
           NEXTEST_PROFILE: ci
         run: cargo bake --locked test:coverage --all-targets true --nextest true 2>&1 | tee coverage.log
       # Bake reports a coverage failure as one line holding every uncovered region, often megabytes long, which the Actions log viewer doesn't show. This step extracts the counts, computes the percentage, and writes it to both the log and the job summary.

@@ -9,12 +9,14 @@
 //! of the farmyard's models of the same names, [`crate::props::EARTH`], [`crate::props::STONE`] and
 //! [`crate::props::BARK`], and the foothills' cliffs, [`crate::props::CLIFF`], with stone's ([`laid_as`]), read them by
 //! their own coordinates where a client's tier samples them. The server generates
-//! them, with the `side` feature, as it first reads them, [`bundle`]. See `design/farmyard.md` and
-//! `design/rendering.md`.
+//! them, with the `side` feature, as it first reads them, [`bundle`], or reads them from the folder that
+//! [`GENERATED_TEXTURES`] names, if it keeps them, as the test workflow's many processes do. See `design/farmyard.md`
+//! and `design/rendering.md`.
 use tomori_assets::{AssetRef, Digest};
 
 /// One of the farmyard's surfaces: the material it is for, by name, the tile it is generated as, how many metres a tile
-/// is across where it is laid, its base colour's mean, and the digest of each of its textures.
+/// is across where it is laid, its base colour's mean and its mean height, its alpha's, and the digest of each of its
+/// textures.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Surface {
     /// The material it is for, `earth`, `stone` or `bark`, which names its recipe's surface too.
@@ -24,8 +26,9 @@ pub struct Surface {
     pub seed: u32,
     /// How many metres its tile is across, laid on faces.
     pub metres: f32,
-    /// Its base colour's mean, linear RGB, as generating it says.
+    /// Its base colour's mean, linear RGB, and its height's, from 0 to 1, as generating it says.
     pub flat: [f32; 3],
+    pub height: f32,
     /// The digests of its base colour in ASTC and in BC7, then of its normal map in ASTC and in BC7.
     digests: [&'static str; 4],
 }
@@ -54,9 +57,10 @@ pub const SURFACES: [Surface; 3] = [
         seed: 1,
         metres: 3.0,
         flat: [0.2290567, 0.15205649, 0.09152902],
+        height: 0.22425401,
         digests: [
-            "8a0edcf1bbdf0425a02dd30d8f2123f9ef7e96d7c020719e96ea92b48a90bd9f",
-            "b9a6ed418ed6b36ef759315f72c84ca0799af76d2a11300e3195fd0d7f7b34ac",
+            "010097bfdaad63479e91ab9825ded2869a7b04b554f2a5d86990ccef9088ce90",
+            "9324a6baa402982be9688c5465129c4cfcbdeb737630d07a9e4e77f08b59ec8e",
             "cf4fd41632a1d368f14862e69089f7a3e47c65ac660d729f5cf94ea89843c0be",
             "c66646744c773a5b76f33088b0facad9e9cd9a488c209bc68d796a168357c447",
         ],
@@ -67,9 +71,10 @@ pub const SURFACES: [Surface; 3] = [
         seed: 2,
         metres: 1.5,
         flat: [0.25340748, 0.25104743, 0.24101554],
+        height: 0.3516191,
         digests: [
-            "08daa63f8e1524494cdd06cdb2622cf950f2c4ff15781fd50176010e97abbbd0",
-            "6d14d75047873760eac59e0d6bbb29258617314e492e12c4013efade3b9ef813",
+            "b69d89c88966eae1c3eb3c4498ae1379772185520c3bb896fbfb4fc2e282f6e1",
+            "28e64c174b85861385049e04cee7b6477ca292831828d6f635d2cab01d049127",
             "9456aeba14987191c746e00584ff2d32853eb293e39be48540c51f50cb2be454",
             "d4285e13d4fbfb24a022d9f2f015de1373933a4590c5dbf4a5b4117e255c0a45",
         ],
@@ -80,9 +85,10 @@ pub const SURFACES: [Surface; 3] = [
         seed: 3,
         metres: 1.0,
         flat: [0.14997306, 0.10365735, 0.07478139],
+        height: 0.5922769,
         digests: [
-            "282c35caa40ce085554cd35f62e303db9f961f8d0ffa1a513d963de377735e39",
-            "9e8d704d9acdd60bce622d6cbb7b0470430dd9910feba260c9a50a2270899c6a",
+            "7b05fab8f2e6ede535247b8f9095f36e9085325627cb858c3ae36535c732fb32",
+            "ed7bf4c7ab9e891114634cdc45473d7f889c8d867718684c694d2efb34ae4031",
             "f437366c107f699d154d0fd1e328dfbd6765ab0a5b928349585f4ca985a6c35e",
             "976a6e1363b1bff32a8f55b18a4a71389f68eeba357a546f0cca820527f2058c",
         ],
@@ -139,12 +145,18 @@ pub fn assets() -> impl Iterator<Item = AssetRef> {
 /// Generating the farmyard's textures, which only a server does.
 #[cfg(feature = "side")]
 mod generated {
+    use std::path::{Path, PathBuf};
     use std::sync::OnceLock;
 
     use tomori_assets::{AssetRef, Digest, Library, Source};
     use tomori_texture_generator::{Format, Recipe};
 
-    use super::{Map, SURFACES, Surface};
+    use super::{FORMS, Map, SURFACES, Surface};
+
+    /// The environment variable naming a folder in which the farmyard's textures are kept once generated, each in a file
+    /// named by its digest, so that another process reads them there rather than generating them again, as each of the
+    /// test workflow's processes that serves the farmyard would.
+    pub const GENERATED_TEXTURES: &str = "TOMORI_GENERATED_TEXTURES";
 
     /// A surface's recipe.
     pub(super) fn recipe(surface: &Surface) -> Recipe {
@@ -158,8 +170,8 @@ mod generated {
     /// One of a surface's textures: which, in which form, and its bytes.
     pub(super) type Texture = (Map, &'static str, Vec<u8>);
 
-    /// A surface's textures, and its base colour's mean.
-    pub(super) fn generate(surface: &Surface) -> (Vec<Texture>, [f32; 3]) {
+    /// A surface's textures, its base colour's mean and its mean height.
+    pub(super) fn generate(surface: &Surface) -> (Vec<Texture>, [f32; 3], f32) {
         let set = recipe(surface).generate();
         let textures = [
             (Map::Colour, &set.color, true),
@@ -172,22 +184,84 @@ mod generated {
                 .map(move |(format, form)| (map, form, chain.ktx2(format, srgb)))
         })
         .collect();
-        (textures, set.flat)
+        (textures, set.flat, set.height)
     }
 
-    /// The farmyard's textures, each by its digest, generated once, the first time they are asked for, and the log
-    /// says how long that took.
+    /// `surface`'s lock in `folder`, if there is one, held until it is dropped, so that one process at a time reads,
+    /// or generates and keeps, its textures there, and another that asks for them meanwhile waits to read them.
+    pub(super) fn locked(surface: &Surface, folder: Option<&Path>) -> Option<std::fs::File> {
+        folder.and_then(|folder| {
+            let _ = std::fs::create_dir_all(folder);
+            std::fs::File::create(folder.join(format!("{}.lock", surface.name)))
+                .and_then(|file| file.lock().map(|()| file))
+                .ok()
+        })
+    }
+
+    /// Keep `textures` in `folder`, if there is one, each in a file named by its digest, written beside it and then
+    /// moved into place, so that another process reads it whole or not at all.
+    pub(super) fn keep(folder: Option<&Path>, textures: &[Texture]) {
+        folder.into_iter().for_each(|folder| {
+            let _ = std::fs::create_dir_all(folder);
+            for (_, _, bytes) in textures {
+                let digest = Digest::of(bytes);
+                let part = folder.join(format!("{digest}.{}.part", std::process::id()));
+                let _ = std::fs::write(&part, bytes)
+                    .and_then(|()| std::fs::rename(&part, folder.join(digest.to_string())));
+            }
+        });
+    }
+
+    /// `surface`'s textures, each by its digest: read from `folder` if it holds every one, each checked against its
+    /// digest, or generated, and kept there, while holding its lock there.
+    pub(super) fn kept(surface: &Surface, folder: Option<&Path>) -> Vec<(Digest, Vec<u8>)> {
+        let _lock = locked(surface, folder);
+        let digests: Vec<Digest> = [Map::Colour, Map::Normal]
+            .into_iter()
+            .flat_map(|map| FORMS.iter().map(move |form| (map, *form)))
+            .filter_map(|(map, form)| surface.asset(map, form))
+            .map(|asset| asset.digest())
+            .collect();
+        let read = folder.and_then(|folder| {
+            digests
+                .iter()
+                .map(|digest| {
+                    std::fs::read(folder.join(digest.to_string()))
+                        .ok()
+                        .filter(|bytes| Digest::of(bytes) == *digest)
+                        .map(|bytes| (*digest, bytes))
+                })
+                .collect::<Option<Vec<_>>>()
+        });
+        read.unwrap_or_else(|| {
+            let generated = generate(surface).0;
+            keep(folder, &generated);
+            generated
+                .into_iter()
+                .map(|(_, _, bytes)| (Digest::of(&bytes), bytes))
+                .collect()
+        })
+    }
+
+    /// The farmyard's textures, each by its digest, generated once, the first time they are asked for, or read from
+    /// the folder [`GENERATED_TEXTURES`] names, if it keeps them, and the log says how long that took. Each process
+    /// begins at a surface of its own, so that those that start together generate different ones first.
     pub fn textures() -> &'static [(Digest, Vec<u8>)] {
         static TEXTURES: OnceLock<Vec<(Digest, Vec<u8>)>> = OnceLock::new();
         TEXTURES.get_or_init(|| {
             let started = std::time::Instant::now();
-            let textures: Vec<(Digest, Vec<u8>)> = SURFACES
-                .iter()
-                .flat_map(|surface| generate(surface).0)
-                .map(|(_, _, bytes)| (Digest::of(&bytes), bytes))
+            let folder = std::env::var_os(GENERATED_TEXTURES).map(PathBuf::from);
+            let first = std::process::id() as usize % SURFACES.len();
+            let textures: Vec<(Digest, Vec<u8>)> = (0..SURFACES.len())
+                .flat_map(|step| {
+                    kept(
+                        &SURFACES[(first + step) % SURFACES.len()],
+                        folder.as_deref(),
+                    )
+                })
                 .collect();
             log::info!(
-                "Generated the farmyard's {} textures, {} bytes, in {:.0} ms",
+                "Generated or read the farmyard's {} textures, {} bytes, in {:.0} ms",
                 textures.len(),
                 textures.iter().map(|(_, bytes)| bytes.len()).sum::<usize>(),
                 started.elapsed().as_secs_f64() * 1e3
@@ -217,7 +291,7 @@ mod generated {
 }
 
 #[cfg(feature = "side")]
-pub use generated::{Generated, bundle, textures};
+pub use generated::{GENERATED_TEXTURES, Generated, bundle, textures};
 
 #[cfg(test)]
 mod tests {
@@ -256,40 +330,95 @@ mod tests {
         }
     }
 
-    /// What the server generates is exactly what the farmyard names, by digest, and its base colour's mean is as said.
+    /// What the server generates of `surface` is exactly what the farmyard names, by digest, and its base colour's mean
+    /// and its mean height are as said; kept, as generated, in the folder the test workflow names, for its other
+    /// processes to read. Each surface is a test of its own, so that they are generated side by side.
     #[cfg(feature = "side")]
-    #[test]
-    fn the_textures_generated_are_those_their_digests_name() {
+    fn generated_as_named(surface: &Surface) {
         log::set_max_level(log::LevelFilter::Trace);
+        let folder = std::env::var_os(GENERATED_TEXTURES).map(std::path::PathBuf::from);
+        let _lock = generated::locked(surface, folder.as_deref());
+        let (textures, flat, height) = generated::generate(surface);
+        generated::keep(folder.as_deref(), &textures);
         let mut found = Vec::new();
-        for surface in &SURFACES {
-            let (textures, flat) = generated::generate(surface);
-            for (map, form, bytes) in textures {
-                let asset = surface.asset(map, form).unwrap();
-                assert!(bytes.starts_with(&tomori_texture_generator::KTX2));
-                assert!(bytes.len() as u64 <= tomori_protocol::ContentKind::Texture.most_bytes());
-                found.push(format!("{} {}", asset.name(), Digest::of(&bytes)));
-            }
-            found.push(format!("{} flat {flat:?}", surface.name));
+        for (map, form, bytes) in textures {
+            let asset = surface.asset(map, form).unwrap();
+            assert!(bytes.starts_with(&tomori_texture_generator::KTX2));
+            assert!(bytes.len() as u64 <= tomori_protocol::ContentKind::Texture.most_bytes());
+            found.push(format!("{} {}", asset.name(), Digest::of(&bytes)));
         }
-        let expected: Vec<String> = SURFACES
-            .iter()
-            .flat_map(|surface| {
-                [Map::Colour, Map::Normal]
-                    .into_iter()
-                    .flat_map(move |map| {
-                        FORMS.iter().map(move |form| {
-                            let asset = surface.asset(map, form).unwrap();
-                            format!("{} {}", asset.name(), asset.digest())
-                        })
-                    })
-                    .chain([format!("{} flat {:?}", surface.name, surface.flat)])
+        found.push(format!("{} flat {flat:?} height {height:?}", surface.name));
+        let expected: Vec<String> = [Map::Colour, Map::Normal]
+            .into_iter()
+            .flat_map(|map| {
+                FORMS.iter().map(move |form| {
+                    let asset = surface.asset(map, form).unwrap();
+                    format!("{} {}", asset.name(), asset.digest())
+                })
             })
+            .chain([format!(
+                "{} flat {:?} height {:?}",
+                surface.name, surface.flat, surface.height
+            )])
             .collect();
         assert_eq!(found, expected, "{found:#?}");
-        // And the library reads them, once bundled.
+    }
+
+    #[cfg(feature = "side")]
+    #[test]
+    fn earth_is_generated_as_named() {
+        generated_as_named(&SURFACES[0]);
+    }
+
+    #[cfg(feature = "side")]
+    #[test]
+    fn stone_is_generated_as_named() {
+        generated_as_named(&SURFACES[1]);
+    }
+
+    #[cfg(feature = "side")]
+    #[test]
+    fn bark_is_generated_as_named_and_read_by_the_library_once_bundled() {
+        generated_as_named(&SURFACES[2]);
         bundle();
         let asset = SURFACES[2].asset(Map::Normal, "astc").unwrap();
         assert!(tomori_assets::Library::shared().bytes(&asset).is_ok());
+    }
+
+    /// Kept in a folder, a surface's textures are each written in a file named by its digest, one that is not its
+    /// digest's bytes written over, and read back from there.
+    #[cfg(feature = "side")]
+    #[test]
+    fn generated_textures_are_kept_by_digest_and_read_back() {
+        let folder =
+            std::env::temp_dir().join(format!("tomori-farmyard-kept-{}", std::process::id()));
+        let surface = &SURFACES[2];
+        let colour = surface.asset(Map::Colour, "astc").unwrap().digest();
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join(colour.to_string()), b"not a texture").unwrap();
+        let generated = generated::kept(surface, Some(&folder));
+        assert_eq!(generated.len(), 4);
+        let mut names: Vec<String> = std::fs::read_dir(&folder)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .filter(|name| name != "bark.lock")
+            .collect();
+        names.sort();
+        let mut digests: Vec<String> = generated
+            .iter()
+            .map(|(digest, _)| digest.to_string())
+            .collect();
+        digests.sort();
+        assert_eq!(names, digests);
+        for (digest, bytes) in &generated {
+            assert_eq!(
+                &std::fs::read(folder.join(digest.to_string())).unwrap(),
+                bytes
+            );
+        }
+        assert!(generated.iter().any(|(digest, _)| *digest == colour));
+        // Read back, as another process would.
+        assert_eq!(generated::kept(surface, Some(&folder)), generated);
+        std::fs::remove_dir_all(&folder).unwrap();
     }
 }

@@ -742,4 +742,5 @@ fn a_piece_s_lamps_are_packed_as_a_mask_with_a_byte_of_light_each() {
     );
 }
 
+mod layers;
 mod materials;

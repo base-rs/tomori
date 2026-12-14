@@ -137,6 +137,59 @@ impl Census {
     }
 }
 
+/// `numbers` written out as a list: `5`, `5 and 6`, `5, 6 and 7`.
+fn listed(numbers: impl Iterator<Item = usize>) -> String {
+    let numbers: Vec<String> = numbers.map(|number| number.to_string()).collect();
+    match numbers.split_last() {
+        Some((last, rest)) if !rest.is_empty() => format!("{} and {last}", rest.join(", ")),
+        _ => numbers.concat(),
+    }
+}
+
+impl Census {
+    /// What a server warns of as an environment loads, each material named by `names`, in the order counted, or by its
+    /// place where it has no name: each that drops layers in a tier, naming the layers dropped by their places from the
+    /// first, the most prominent, and whatever is over a tier's budget.
+    pub fn warnings(&self, names: &[&str]) -> Vec<String> {
+        let name = |material: usize| {
+            names.get(material).map_or_else(
+                || format!("material {material}"),
+                |name| format!("the material {name}"),
+            )
+        };
+        let mut warnings = Vec::new();
+        for census in &self.tiers {
+            let kept = census.budget.layers;
+            for (material, dropped) in census.dropped.iter().copied().enumerate() {
+                if dropped > 0 {
+                    warnings.push(format!(
+                        "{} drops its faintest layer{} {} in {}, past the tier's budget of {kept} layers",
+                        name(material),
+                        if dropped == 1 { "" } else { "s" },
+                        listed(kept + 1..=kept + dropped),
+                        census.tier
+                    ));
+                }
+            }
+        }
+        for overrun in self.overruns() {
+            warnings.push(match overrun {
+                Overrun::Reads {
+                    tier,
+                    material,
+                    reads,
+                    budget,
+                } => format!(
+                    "{tier} reads {} {reads} times a pixel, past its budget of {budget}",
+                    name(material)
+                ),
+                variants => variants.to_string(),
+            });
+        }
+        warnings
+    }
+}
+
 /// Each tier: its variants and the most reads a pixel against its budget, each variant with how many materials need
 /// it, and each material that drops layers.
 impl fmt::Display for Census {

@@ -2706,6 +2706,9 @@ impl Hub {
 
     /// Offer `environments` for spaces, as in [`crate::Server::with_environments`].
     pub(crate) fn set_environments(&self, environments: Environments) {
+        for environment in environments.as_slice() {
+            environment.warn_of_materials();
+        }
         // Their assets are read before they are offered, outside the hub's lock.
         self.content
             .register(&environments, tomori_assets::Library::shared());

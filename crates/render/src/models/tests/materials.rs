@@ -15,7 +15,12 @@ use tomori_world::material::{
 use super::*;
 
 /// A KTX2 texture of one level of RGBA, `width` by `height`, linear or, `srgb`, in sRGB, each texel `texel(x, y)`.
-fn ktx2(width: u32, height: u32, srgb: bool, texel: impl Fn(u32, u32) -> [u8; 4]) -> Vec<u8> {
+pub(super) fn ktx2(
+    width: u32,
+    height: u32,
+    srgb: bool,
+    texel: impl Fn(u32, u32) -> [u8; 4],
+) -> Vec<u8> {
     let level: Vec<u8> = (0..width * height)
         .flat_map(|index| texel(index % width, index / width))
         .collect();
@@ -88,7 +93,7 @@ impl Source for Arriving {
 }
 
 /// A library holding `textures`, and each one's asset.
-fn library(textures: &[&[u8]]) -> (Library, Vec<AssetRef>) {
+pub(super) fn library(textures: &[&[u8]]) -> (Library, Vec<AssetRef>) {
     let arriving = Arc::new(Arriving::default());
     arriving
         .0
@@ -113,7 +118,12 @@ fn library(textures: &[&[u8]]) -> (Library, Vec<AssetRef>) {
 }
 
 /// Poll `renderer`'s textures until each has arrived or been refused.
-fn settle(renderer: &mut Renderer, device: &wgpu::Device, queue: &wgpu::Queue, library: &Library) {
+pub(super) fn settle(
+    renderer: &mut Renderer,
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    library: &Library,
+) {
     for _ in 0..16 {
         renderer.poll_textures(device, queue, library);
     }
@@ -181,7 +191,7 @@ fn boxed() -> Arc<Model> {
 }
 
 /// A stylised material of one layer, its base colour `color` and its normal `normal`.
-fn material(color: Input<Vec4>, normal: Input<f32>) -> Material {
+pub(super) fn material(color: Input<Vec4>, normal: Input<f32>) -> Material {
     Material::new(tomori_world::Shading::Stylised).with_surface(Surface::single(
         MaterialLayer::DEFAULT
             .with_base_color(color)
@@ -191,7 +201,7 @@ fn material(color: Input<Vec4>, normal: Input<f32>) -> Material {
 
 /// What `renderer` draws of `gpu`'s `batch` through an orthographic eye a metre across, 2 m from `middle` along
 /// `normal`, upright unless it looks nearly straight down or up.
-fn seen(
+pub(super) fn seen(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
     renderer: &Renderer,
@@ -721,6 +731,7 @@ fn every_variant_is_compiled_as_its_environment_loads_and_kept_in_the_pipeline_c
                     color: Some(Mode::FacePlane),
                     normal: Some(Mode::FacePlane),
                     shared: true,
+                    ..Shader::default()
                 })
             );
             assert_eq!(renderer.compiled(), compiled);
@@ -1020,6 +1031,7 @@ fn a_set_a_primitive_lacks_is_laid_on_each_face_s_plane_and_each_mode_numbered_f
         color: Some(Mode::Set),
         normal: Some(Mode::Set),
         shared: false,
+        ..Shader::default()
     };
     // Sets 0 and 2, the colour read by set 0 and the normal map by set 1.
     assert_eq!(

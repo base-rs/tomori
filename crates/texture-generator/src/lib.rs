@@ -1,10 +1,11 @@
 // Released under the MIT License.
 // Copyright, 2026, by Samuel Williams.
 
-//! Tiling surface textures, generated in code: earth, stone and bark ([`Surface`]), each a base colour and a normal map
-//! made from one seed, seamless, so that a tile laid beside itself shows no edge, with every mip level down to one texel,
-//! made in linear light, and compressed to ASTC's 4×4 blocks, which the Quest samples, or BC7's, which desktop GPUs do,
-//! each written as KTX2. The same recipe gives the same bytes on every machine, since everything is made by integer
+//! Tiling surface textures, generated in code: earth, stone, bark, grass, gravel and moss ([`Surface`]), each a base
+//! colour, its alpha the surface's height, for blending layers by their heights, and a normal map made from one seed,
+//! seamless, so that a tile laid beside itself shows no edge, with every mip level down to one texel, made in linear
+//! light, and compressed to ASTC's 4×4 blocks, which the Quest samples, or BC7's, which desktop GPUs do, each written as
+//! KTX2. The same recipe gives the same bytes on every machine, since everything is made by integer
 //! hashes and arithmetic, never the platform's transcendental functions, so that a texture can be named by its digest
 //! in code and checked against it.
 //!
@@ -89,13 +90,15 @@ pub struct Recipe {
     pub seed: u32,
 }
 
-/// A surface generated: its base colour, in sRGB, its normal map, tangent-space and linear, `u` across and `v` down its
-/// texels, and the mean of its base colour in linear light, which a renderer may draw in its place.
+/// A surface generated: its base colour, in sRGB, its alpha its height, linear, from 0, the lowest, to 1, the highest,
+/// where layers meet; its normal map, tangent-space and linear, `u` across and `v` down its texels; the mean of its base
+/// colour in linear light, which a renderer may draw in its place; and the mean of its height.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Set {
     pub color: Chain,
     pub normal: Chain,
     pub flat: [f32; 3],
+    pub height: f32,
 }
 
 impl Recipe {
@@ -144,7 +147,11 @@ impl Recipe {
     pub fn generate(self) -> Set {
         let size = self.size as usize;
         let texels = self.texels();
-        let colors: Vec<[f32; 3]> = texels.iter().map(|(color, _)| *color).collect();
+        let surface = self.surface;
+        let colors: Vec<[f32; 4]> = texels
+            .iter()
+            .map(|([red, green, blue], height)| [*red, *green, *blue, surface.alpha(*height)])
+            .collect();
         // Normals from the height's slope across and down, wrapping at the tile's edges; steeper for a larger tile, so
         // that the relief is as deep across the same surface whatever its size.
         let height = |x: usize, y: usize| texels[(y % size) * size + x % size].1;
@@ -157,9 +164,9 @@ impl Recipe {
                 normalize([-across, -down, 1.0])
             })
             .collect();
-        let color = chain(self.size, colors, average, |color| {
-            let [red, green, blue] = color.map(srgb::encode);
-            [red, green, blue, 255]
+        let color = chain(self.size, colors, average, |[red, green, blue, height]| {
+            let [red, green, blue] = [red, green, blue].map(srgb::encode);
+            [red, green, blue, unorm(height)]
         });
         let normal = chain(
             self.size,
@@ -172,17 +179,19 @@ impl Recipe {
             },
         );
         // The mean of the base colour as a GPU samples it, decoded from its bytes.
-        let mut sum = [0.0f64; 3];
+        let mut sum = [0.0f64; 4];
         for texel in color.levels[0].as_chunks::<4>().0 {
             for channel in 0..3 {
                 sum[channel] += f64::from(srgb::decode(texel[channel]));
             }
+            sum[3] += f64::from(texel[3]) / 255.0;
         }
-        let flat = sum.map(|channel| (channel / (size * size) as f64) as f32);
+        let [red, green, blue, height] = sum.map(|channel| (channel / (size * size) as f64) as f32);
         Set {
             color,
             normal,
-            flat,
+            flat: [red, green, blue],
+            height,
         }
     }
 }
@@ -196,17 +205,22 @@ fn normalize(vector: [f32; 3]) -> [f32; 3] {
     }
 }
 
-fn average(texels: [[f32; 3]; 4]) -> [f32; 3] {
+fn average<const N: usize>(texels: [[f32; N]; 4]) -> [f32; N] {
     std::array::from_fn(|channel| texels.iter().map(|texel| texel[channel]).sum::<f32>() / 4.0)
+}
+
+/// `value`, from 0 to 1, as a byte, linear.
+fn unorm(value: f32) -> u8 {
+    (value * 255.0).round().clamp(0.0, 255.0) as u8
 }
 
 /// Every level of a square tile `size` texels a side, from its texels `level`, each next the `reduce` of each four of
 /// the last, then each texel as bytes by `bytes`.
-fn chain(
+fn chain<const N: usize>(
     size: u32,
-    mut level: Vec<[f32; 3]>,
-    reduce: impl Fn([[f32; 3]; 4]) -> [f32; 3],
-    bytes: impl Fn([f32; 3]) -> [u8; 4],
+    mut level: Vec<[f32; N]>,
+    reduce: impl Fn([[f32; N]; 4]) -> [f32; N],
+    bytes: impl Fn([f32; N]) -> [u8; 4],
 ) -> Chain {
     let mut levels = Vec::new();
     let mut side = size as usize;
