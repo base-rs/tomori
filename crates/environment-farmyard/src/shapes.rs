@@ -18,6 +18,12 @@ pub struct Shapes {
     /// The faces drawn as ground, which participants walk on, each a triangle, and whether what is drawn now is.
     ground: Vec<[Vec3; 3]>,
     marking: bool,
+    /// The material each triangle is drawn with, if another than the primitive's, and that of what is drawn now.
+    materials: Vec<Option<usize>>,
+    material: Option<usize>,
+    /// Each corner's texture coordinates, in metres, where what built it knows a natural mapping, as around a trunk and
+    /// up it.
+    coordinates: Vec<Option<Vec2>>,
 }
 
 /// `color`, linear RGB, as a vertex colour, varied a little by `seed`, by at most `amount` of itself.
@@ -53,10 +59,12 @@ impl Shapes {
             self.positions.push(*corner);
             self.normals.push(normal);
             self.colors.push(color);
+            self.coordinates.push(None);
         }
         for index in 1..corners.len() as u32 - 1 {
             self.indices
                 .extend([first, first + index, first + index + 1]);
+            self.materials.push(self.material);
         }
         if self.marking {
             self.ground.extend(fan(corners));
@@ -154,6 +162,14 @@ impl Shapes {
         self.marking = marking;
     }
 
+    /// Draw what `draw` draws with material `material`, rather than the one the shapes' primitive is drawn with, so that
+    /// [`Shapes::primitives`] draws it apart: earth, stone or bark, which a texture is laid on.
+    pub fn material(&mut self, material: usize, draw: impl FnOnce(&mut Self)) {
+        let outer = self.material.replace(material);
+        draw(self);
+        self.material = outer;
+    }
+
     /// The faces drawn as ground so far, each a triangle.
     pub fn walkable(&self) -> &[[Vec3; 3]] {
         &self.ground
@@ -161,6 +177,19 @@ impl Shapes {
 
     /// A box centred at `centre`, `half` its size on each axis, turned by `turn` about its centre.
     pub fn cuboid(&mut self, centre: Vec3, half: Vec3, turn: Quat, color: Vec3) {
+        self.cuboid_laid(centre, half, turn, color, None);
+    }
+
+    /// A box as [`Shapes::cuboid`] draws one, each corner laid at the texture coordinates `laid` gives it by its face, in
+    /// the order its faces are drawn, +x, −x, +y, −y, +z and −z, and where it is on the box, each axis from −1 to 1.
+    fn cuboid_laid(
+        &mut self,
+        centre: Vec3,
+        half: Vec3,
+        turn: Quat,
+        color: Vec3,
+        laid: Option<&dyn Fn(usize, Vec3) -> Vec2>,
+    ) {
         let corner = |x: f32, y: f32, z: f32| centre + turn * (half * Vec3::new(x, y, z));
         let faces = [
             [
@@ -200,9 +229,15 @@ impl Shapes {
                 (1.0, 1.0, -1.0),
             ],
         ];
-        for face in faces {
+        for (index, face) in faces.into_iter().enumerate() {
             let corners = face.map(|(x, y, z)| corner(x, y, z));
-            self.polygon(&corners, color);
+            match laid {
+                Some(laid) => {
+                    let coordinates = face.map(|(x, y, z)| laid(index, Vec3::new(x, y, z)));
+                    self.laid(&corners, color, &coordinates);
+                }
+                None => self.polygon(&corners, color),
+            }
         }
     }
 
@@ -218,10 +253,8 @@ impl Shapes {
 
     /// A beam from `from` to `to`, `thickness` square.
     pub fn beam(&mut self, from: Vec3, to: Vec3, thickness: f32, color: Vec3) {
-        let along = to - from;
-        let turn = Quat::from_rotation_arc(Vec3::X, along.normalize_or(Vec3::X));
-        let half = Vec3::new(along.length() * 0.5, thickness * 0.5, thickness * 0.5);
-        self.cuboid((from + to) * 0.5, half, turn, color);
+        let (turn, centre, half) = beam(from, to, thickness);
+        self.cuboid(centre, half, turn, color);
     }
 
     /// An upright cylinder of `sides` sides on `base`, with its top.
@@ -265,6 +298,32 @@ impl Shapes {
         self.polygon(&corners, color);
     }
 
+    /// A surface fanned from `middle` to the closed ring `edge`, facing up, drawn as one face though its triangles tilt
+    /// each a little its own way, as a clearing over uneven ground does: of one colour and of one normal, their mean, so
+    /// that a lamp near it does not light each wedge differently and its seams do not show as spokes.
+    pub fn fan(&mut self, middle: Vec3, edge: &[Vec3], color: Vec3) {
+        let triangles: Vec<[Vec3; 3]> = (0..edge.len())
+            .map(|index| {
+                let (from, to) = (edge[index], edge[(index + 1) % edge.len()]);
+                if (from - middle).cross(to - middle).y < 0.0 {
+                    [middle, to, from]
+                } else {
+                    [middle, from, to]
+                }
+            })
+            .collect();
+        let normal = triangles
+            .iter()
+            .map(|[a, b, c]| (*b - *a).cross(*c - *a))
+            .sum::<Vec3>()
+            .normalize_or_zero();
+        let color = varied(color, self.faces, 0.06);
+        self.faces += 1;
+        for triangle in &triangles {
+            self.face(triangle, normal, color);
+        }
+    }
+
     /// A prism: the flat convex polygon `profile`, in order, carried `across`, with both its ends and its sides.
     pub fn prism(&mut self, profile: &[Vec3], across: Vec3, color: Vec3) {
         let mut profile = profile.to_vec();
@@ -299,12 +358,154 @@ impl Shapes {
         self.polygon(top, color);
     }
 
-    /// What has been built, as a primitive drawn with material `material`.
-    pub fn primitive(self, material: usize) -> Primitive {
-        Primitive::new(self.positions, self.normals, self.indices)
-            .with_colors(self.colors)
-            .with_material(material)
+    /// A flat polygon through `corners`, as [`Shapes::polygon`] draws it, each corner at the texture coordinates in
+    /// metres `laid` gives it.
+    fn laid(&mut self, corners: &[Vec3], color: Vec3, laid: &[Vec2]) {
+        let first = self.coordinates.len();
+        self.polygon(corners, color);
+        for (coordinates, laid) in self.coordinates[first..].iter_mut().zip(laid) {
+            *coordinates = Some(*laid);
+        }
     }
+
+    /// A trunk: an upright cylinder of `sides` sides on `base`, with its top, as [`Shapes::cylinder`] draws one, and
+    /// texture coordinates in metres around it, face by face from its first side, and up it from its base, so that a
+    /// texture's grain laid along them runs up every face; its top laid flat.
+    pub fn trunk(&mut self, base: Vec3, radius: f32, height: f32, sides: u32, color: Vec3) {
+        let ring = |y: f32| -> Vec<Vec3> {
+            (0..sides)
+                .map(|side| {
+                    let angle = side as f32 / sides as f32 * std::f32::consts::TAU;
+                    base + Vec3::new(angle.cos() * radius, y, -angle.sin() * radius)
+                })
+                .collect()
+        };
+        let (bottom, top) = (ring(0.0), ring(height));
+        // Each face's width.
+        let width = bottom[0].distance(bottom[1 % sides as usize]);
+        for side in 0..sides as usize {
+            let next = (side + 1) % sides as usize;
+            let (left, right) = (side as f32 * width, (side + 1) as f32 * width);
+            self.laid(
+                &[bottom[side], bottom[next], top[next], top[side]],
+                color,
+                &[
+                    Vec2::new(left, 0.0),
+                    Vec2::new(right, 0.0),
+                    Vec2::new(right, height),
+                    Vec2::new(left, height),
+                ],
+            );
+        }
+        let flat: Vec<Vec2> = top
+            .iter()
+            .map(|corner| Vec2::new(corner.x - base.x, corner.z - base.z))
+            .collect();
+        self.laid(&top, color * 1.08, &flat);
+    }
+
+    /// A branch: a beam from `from` to `to`, `thickness` square, as [`Shapes::beam`] draws one, face for face, with
+    /// texture coordinates in metres around it, side by side, and along it from `from`, so that a texture's grain runs
+    /// along it; its ends laid flat.
+    pub fn branch(&mut self, from: Vec3, to: Vec3, thickness: f32, color: Vec3) {
+        let (turn, centre, half) = beam(from, to, thickness);
+        let length = half.x * 2.0;
+        // Each corner, by its face and where it is on the box, each axis from −1 to 1: along it from `from`, and around
+        // its square from its −y −z edge, through +y −z, +y +z and −y +z, a side's width each.
+        let laid = |face: usize, corner: Vec3| {
+            let across = |part: f32| (part + 1.0) * 0.5 * thickness;
+            let around = match face {
+                2 => thickness + across(corner.z),
+                3 => 3.0 * thickness + across(-corner.z),
+                4 => 2.0 * thickness + across(-corner.y),
+                5 => across(corner.y),
+                // Its ends.
+                _ => return Vec2::new(corner.y, corner.z) * half.y,
+            };
+            Vec2::new(around, (corner.x + 1.0) * 0.5 * length)
+        };
+        self.cuboid_laid(centre, half, turn, color, Some(&laid));
+    }
+
+    /// What has been built, as a primitive drawn with material `material`, whatever [`Shapes::material`] said, with the
+    /// texture coordinates its builders gave it, if they gave it any.
+    pub fn primitive(self, material: usize) -> Primitive {
+        let primitive = Primitive::new(self.positions, self.normals, self.indices)
+            .with_colors(self.colors)
+            .with_material(material);
+        laid(primitive, &self.coordinates)
+    }
+
+    /// What has been built, as a primitive for each material it is drawn with: `material`'s first, then each that
+    /// [`Shapes::material`] said, by its number, each with only its own corners, in the order they were drawn.
+    pub fn primitives(self, material: usize) -> Vec<Primitive> {
+        let materials: Vec<usize> = self
+            .materials
+            .iter()
+            .map(|tag| tag.unwrap_or(material))
+            .collect();
+        let mut used = materials.clone();
+        used.sort_unstable();
+        used.dedup();
+        used.sort_by_key(|used| *used != material);
+        used.into_iter()
+            .map(|used| {
+                let mut remap = vec![u32::MAX; self.positions.len()];
+                let (mut positions, mut normals, mut colors, mut coordinates, mut indices) =
+                    (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
+                for (triangle, _) in self
+                    .indices
+                    .as_chunks::<3>()
+                    .0
+                    .iter()
+                    .zip(&materials)
+                    .filter(|(_, drawn)| **drawn == used)
+                {
+                    for corner in triangle {
+                        let at = &mut remap[*corner as usize];
+                        if *at == u32::MAX {
+                            *at = positions.len() as u32;
+                            positions.push(self.positions[*corner as usize]);
+                            normals.push(self.normals[*corner as usize]);
+                            colors.push(self.colors[*corner as usize]);
+                            coordinates.push(self.coordinates[*corner as usize]);
+                        }
+                        indices.push(*at);
+                    }
+                }
+                let primitive = Primitive::new(positions, normals, indices)
+                    .with_colors(colors)
+                    .with_material(used);
+                laid(primitive, &coordinates)
+            })
+            .collect()
+    }
+}
+
+/// A beam from `from` to `to`, `thickness` square, as a box: how it is turned from lying along x, its centre and half
+/// its size.
+fn beam(from: Vec3, to: Vec3, thickness: f32) -> (Quat, Vec3, Vec3) {
+    let along = to - from;
+    (
+        Quat::from_rotation_arc(Vec3::X, along.normalize_or(Vec3::X)),
+        (from + to) * 0.5,
+        Vec3::new(along.length() * 0.5, thickness * 0.5, thickness * 0.5),
+    )
+}
+
+/// `primitive`, with its corners' texture coordinates `coordinates` as its first set, if any was laid, each not laid at
+/// the origin.
+fn laid(primitive: Primitive, coordinates: &[Option<Vec2>]) -> Primitive {
+    if coordinates.iter().all(Option::is_none) {
+        return primitive;
+    }
+    primitive.with_texture_coordinates(
+        0,
+        coordinates
+            .iter()
+            .map(|coordinates| coordinates.unwrap_or(Vec2::ZERO))
+            .collect(),
+    )
 }
 
 /// The part of the flat, convex polygon `corners` where `side` is no less than nothing, `side` being linear across it,
@@ -398,6 +599,49 @@ pub fn upward([a, b, c]: [Vec3; 3]) -> [Vec3; 3] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_trunk_and_a_branch_are_laid_around_and_along_in_metres() {
+        // A trunk of five sides, 0.2 m across its corners, 2 m tall: each face a side's width further around, and as far
+        // up as each corner stands, so that a texture's grain runs up every face, unbroken but at the last edge.
+        let mut shapes = Shapes::new();
+        shapes.trunk(Vec3::new(1.0, -0.1, 2.0), 0.2, 2.0, 5, Vec3::ONE);
+        let trunk = shapes.primitive(0);
+        let laid = trunk.texture_coordinate_set(0);
+        let width = 2.0 * 0.2 * (std::f32::consts::PI / 5.0).sin();
+        for (corner, (position, at)) in trunk.positions.iter().zip(laid).enumerate().take(20) {
+            let (face, at_corner) = (corner / 4, corner % 4);
+            let around = (face + usize::from(at_corner == 1 || at_corner == 2)) as f32 * width;
+            assert!((at.x - around).abs() < 1e-5, "{corner}: {at}");
+            assert!((at.y - (position.y + 0.1)).abs() < 1e-5, "{corner}: {at}");
+        }
+        // Its top laid flat about its middle.
+        assert!(laid[20..].iter().all(|at| at.length() <= 0.2 + 1e-5));
+        // A branch 1.5 m long and 0.1 m square: around it side by side, its sides meeting edge to edge, and along it.
+        let mut shapes = Shapes::new();
+        let (from, to) = (Vec3::ZERO, Vec3::new(0.0, 1.5, 0.0));
+        shapes.branch(from, to, 0.1, Vec3::ONE);
+        let branch = shapes.primitive(0);
+        let laid = branch.texture_coordinate_set(0);
+        for (position, at) in branch.positions.iter().zip(laid).skip(8) {
+            assert!(
+                (at.y - position.distance(from).min(1.5)).abs() < 0.08,
+                "{at}"
+            );
+            assert!((0.0..=0.4 + 1e-5).contains(&at.x), "{at}");
+        }
+        // Its sides span 0.4 m around it, a tenth each.
+        let arounds: Vec<f32> = laid[8..].iter().map(|at| (at.x * 100.0).round()).collect();
+        assert!(arounds.contains(&0.0) && arounds.contains(&40.0));
+        // As a beam draws it, face for face.
+        let mut beam = Shapes::new();
+        beam.beam(from, to, 0.1, Vec3::ONE);
+        assert_eq!(beam.primitive(0).positions, branch.positions);
+        // Shapes laid nowhere have no coordinates.
+        let mut plain = Shapes::new();
+        plain.cylinder(Vec3::ZERO, 0.2, 2.0, 5, Vec3::ONE);
+        assert!(plain.primitive(0).texture_coordinate_set(0).is_empty());
+    }
 
     #[test]
     fn a_polygon_is_cut_along_an_outline_into_the_part_within_and_the_parts_beyond() {
@@ -509,6 +753,37 @@ mod tests {
                 .all(|color| (color.x - 1.0).abs() < 0.15 && color.w == 1.0)
         );
         assert!(primitive.colors.windows(2).any(|pair| pair[0] != pair[1]));
+    }
+
+    #[test]
+    fn a_fan_over_uneven_ground_is_one_face_of_one_normal_and_colour_facing_up() {
+        let mut shapes = Shapes::new();
+        // A ring rising to one side, wound so that each triangle from the middle faces down until it is turned over.
+        let edge: Vec<Vec3> = (0..8)
+            .map(|step| {
+                let turn = step as f32 / 8.0 * std::f32::consts::TAU;
+                Vec3::new(turn.cos() * 2.0, 0.1 + turn.cos() * 0.2, turn.sin() * 2.0)
+            })
+            .collect();
+        let (from, to) = (edge[0], edge[1]);
+        assert!(from.cross(to).y < 0.0);
+        shapes.fan(Vec3::ZERO, &edge, Vec3::ONE);
+        let primitive = shapes.primitive(0);
+        assert_eq!(primitive.indices.len(), 8 * 3);
+        let normal = primitive.normals[0];
+        assert!(primitive.normals.iter().all(|each| *each == normal));
+        assert!(
+            primitive
+                .colors
+                .iter()
+                .all(|each| *each == primitive.colors[0])
+        );
+        // Up, leaning away from the side that rises, as the ring does on average.
+        assert!(normal.y > 0.99 && normal.x < 0.0);
+        for triangle in primitive.indices.chunks(3) {
+            let [a, b, c] = [0, 1, 2].map(|corner| primitive.positions[triangle[corner] as usize]);
+            assert!((b - a).cross(c - a).y > 0.0);
+        }
     }
 
     #[test]

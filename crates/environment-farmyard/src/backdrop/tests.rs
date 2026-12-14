@@ -154,7 +154,11 @@ fn the_backdrop_stands_within_its_bound_from_where_participants_stand_at_the_cam
     let foothills = model();
     let plants = plants();
     for eye in &eyes {
-        for position in &foothills.meshes[0].primitives[0].positions {
+        for position in foothills.meshes[0]
+            .primitives
+            .iter()
+            .flat_map(|primitive| &primitive.positions)
+        {
             assert!(eye.distance(*position) < BOUND - 1.0, "{eye} {position}");
         }
         for plant in &plants {
@@ -175,8 +179,13 @@ fn the_backdrop_stands_beyond_the_fence_within_its_bound() {
     // The foothills' ground: none of it within 2.5 m of the fence, its edge level with the meadow, and all of it within
     // the backdrop's bound from anywhere participants land, in the yard and along the trail.
     let foothills = model();
-    let ground = &foothills.meshes[0].primitives[0];
-    for position in &ground.positions {
+    // Its plain ground and its cliffs.
+    let ground: Vec<Vec3> = foothills.meshes[0]
+        .primitives
+        .iter()
+        .flat_map(|primitive| primitive.positions.iter().copied())
+        .collect();
+    for position in &ground {
         assert!(
             layout::FENCE.distance(Vec2::new(position.x, position.z)) > 2.5,
             "{position}"
@@ -211,7 +220,7 @@ fn the_backdrop_stands_beyond_the_fence_within_its_bound() {
         .collect();
     for corner in meadow() {
         assert!(
-            ground.positions.contains(&corner) && positions.contains(&corner),
+            ground.contains(&corner) && positions.contains(&corner),
             "{corner}"
         );
         assert_eq!(corner.y, MEADOW);
@@ -769,20 +778,54 @@ fn the_backdrop_is_modest_for_the_quest() {
         (Kind::Flax, 39),
     ] {
         let model = kind.model().unwrap();
+        let primitives = &model.meshes[0].primitives;
         assert_eq!(
-            model.meshes[0].primitives[0].indices.len() / 3,
+            primitives
+                .iter()
+                .map(|primitive| primitive.indices.len() / 3)
+                .sum::<usize>(),
             count,
+            "{kind:?}"
+        );
+        // A tree's trunk is of bark, apart; the rest of it plain.
+        let materials: Vec<Option<usize>> = primitives
+            .iter()
+            .map(|primitive| primitive.material)
+            .collect();
+        let bark = matches!(kind, Kind::Podocarp | Kind::CabbageTree);
+        assert_eq!(
+            materials,
+            if bark {
+                vec![Some(PLAIN), Some(props::BARK)]
+            } else {
+                vec![Some(PLAIN)]
+            },
             "{kind:?}"
         );
     }
     assert_eq!(Kind::ALL.len(), 5);
-    // A river stone is fifteen, drawn once for all of them.
+    // A river stone is fifteen, drawn once for all of them, of stone, as the waterfall rock is.
     assert_eq!(stone().meshes[0].primitives[0].indices.len() / 3, 15);
+    for model in [stone(), rock()] {
+        let materials: Vec<Option<usize>> = model.meshes[0]
+            .primitives
+            .iter()
+            .map(|primitive| primitive.material)
+            .collect();
+        assert_eq!(materials, [Some(props::STONE)]);
+    }
 }
 
 /// How high the drawn ground is at `point`, from the triangle of `model`'s mesh beneath it, if any.
 fn triangle_height(model: &Model, point: Vec2) -> Option<f32> {
-    let primitive = &model.meshes[0].primitives[0];
+    let primitives = &model.meshes[0].primitives;
+    primitives
+        .iter()
+        .find_map(|primitive| triangle_height_in(primitive, point))
+}
+
+/// The height of `primitive`'s triangle over `point`, if one is.
+fn triangle_height_in(primitive: &tomori_assets::Primitive, point: Vec2) -> Option<f32> {
     primitive.indices.chunks(3).find_map(|triangle| {
         let [a, b, c] = [0, 1, 2].map(|corner| primitive.positions[triangle[corner] as usize]);
         let flat = |p: Vec3| Vec2::new(p.x, p.z);
