@@ -50,6 +50,11 @@ required-features = ["test-gpu"]
 name = "avatar"
 required-features = ["test-gpu"]
 
+# A frame of the material pipeline allocates nothing, counted on the shared test device.
+[[test]]
+name = "material_allocations"
+required-features = ["test-gpu"]
+
 [dev-dependencies]
 # The models its drawing tests draw: a skinned arm, a box and a binary glTF file.
 tomori-assets = { version = "0.2.0", path = "../assets", features = ["testing"] }

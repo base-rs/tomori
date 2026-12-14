@@ -260,10 +260,12 @@ impl WindowSurface {
         let (device, queue) = adapter
             .request_device(&wgpu::DeviceDescriptor {
                 label: Some("desktop device"),
-                // The GPU's timestamps, where it has them, for the frame log, and ASTC textures where it samples them;
-                // see `design/rendering.md`.
+                // The GPU's timestamps, where it has them, for the frame log, ASTC textures where it samples them, and
+                // a pipeline cache; see `design/rendering.md`.
                 required_features: adapter.features()
-                    & (tomori_render::profiler::FEATURES | tomori_render::textures::FEATURES),
+                    & (tomori_render::profiler::FEATURES
+                        | tomori_render::textures::FEATURES
+                        | tomori_render::pipeline_cache::FEATURES),
                 ..Default::default()
             })
             .await?;

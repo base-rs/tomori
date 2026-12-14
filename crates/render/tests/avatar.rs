@@ -167,7 +167,8 @@ struct FigureScenery {
 
 impl FigureScenery {
     fn new(target: &Target, seen: Seen) -> Self {
-        let renderer = Renderer::new(target.device, target.queue, target.format, target.samples);
+        let mut renderer =
+            Renderer::new(target.device, target.queue, target.format, target.samples);
         renderer.set_lighting(target.queue, &Lighting::default());
         Self {
             model: renderer.upload(target.device, target.queue, &figure()),
