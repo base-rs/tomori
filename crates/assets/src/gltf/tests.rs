@@ -71,7 +71,8 @@ impl Glb {
     }
 
     /// A two-bone arm: a triangle with positions, normals, normalized texture coordinates and a second set, tangents,
-    /// colours, a set of layer weights, two sets of influences and 16-bit indices, a material with a PNG texture, a skin and an animation that bends its elbow.
+    /// colours, a set of layer weights, two sets of influences and 16-bit indices, a material with a PNG texture, a skin
+    /// and an animation that bends its elbow.
     pub(crate) fn arm() -> Self {
         let mut glb = Self::empty();
         let positions = glb.floats(&[0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 2.0, 0.0, 0.0], "VEC3", 3);
