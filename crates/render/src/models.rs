@@ -672,7 +672,8 @@ impl Arrays {
     }
 
     /// Load `decoded`, the texture `asset` names, into its map's array, made for it if it is the first of its map, of
-    /// as many layers as are expected; or why not: it is not of the format, size and levels of the others of its map.
+    /// as many layers as are expected, at most as many as the device's arrays hold; or why not: it is not of the
+    /// format, size and levels of the others of its map, or its map's array is full.
     fn load(
         &mut self,
         device: &wgpu::Device,
@@ -686,7 +687,9 @@ impl Arrays {
             .iter()
             .find(|(digest, _)| *digest == asset.digest())
             .map_or(Map::Color, |(_, map)| *map);
-        let layers = self.expected(map);
+        let layers = self
+            .expected(map)
+            .clamp(1, device.limits().max_texture_array_layers);
         let array = self.arrays[map.index()].get_or_insert_with(|| {
             let texture = device.create_texture(&wgpu::TextureDescriptor {
                 label: Some("Environment textures"),
@@ -728,6 +731,13 @@ impl Arrays {
                 map.name()
             )));
         }
+        if array.filled == size.depth_or_array_layers {
+            return Err(textures::Error::Unsupported(format!(
+                "the environment's {} textures fill the {} layers of their array",
+                map.name(),
+                size.depth_or_array_layers
+            )));
+        }
         let index = array.filled;
         array.filled += 1;
         for (level, bytes) in decoded.levels.iter().enumerate() {
@@ -756,13 +766,21 @@ impl Arrays {
                 },
             );
         }
-        log::info!(
-            "Loaded texture {} into layer {index} of the environment's {} textures",
-            asset.path(),
-            map.name()
-        );
+        log::info!("{}", loaded(asset, decoded, Layer { map, index }));
         Ok(Layer { map, index })
     }
+}
+
+/// What the log says of `decoded`, the texture `asset` names, as it is uploaded into `layer`: as a texture of its own
+/// says it, its format, size, levels and bytes, so that a headset's log shows ASTC reaching its GPU, and where it went.
+fn loaded(asset: &AssetRef, decoded: &Decoded, layer: Layer) -> String {
+    format!(
+        "{}, texture {} into layer {} of the environment's {} textures",
+        textures::uploaded(decoded),
+        asset.path(),
+        layer.index,
+        layer.map.name()
+    )
 }
 
 /// Draws models in an eye's pass, into targets of the format and sample count it was made for, with a 32-bit float
