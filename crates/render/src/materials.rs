@@ -23,7 +23,8 @@ pub enum Pipeline {
 
 /// The pipeline that draws `material` today, or none if none draws it as it says. Every pipeline hazes what it draws by
 /// the shared haze; only models, and a scenery's own, are lit by lamps; models are cut out but never blended; Tomori's
-/// cubes are opaque.
+/// cubes are opaque; nothing yet draws [`Shading::PhysicallyBased`]. Each reads only the factors of its first layer's
+/// inputs, not its textures, its other layers or its unique texture.
 pub fn pipeline(material: &Material) -> Option<Pipeline> {
     match material.shading {
         _ if !material.hazed => None,
@@ -35,12 +36,13 @@ pub fn pipeline(material: &Material) -> Option<Pipeline> {
     }
 }
 
-/// What the model pipeline draws `material` with, as a model's own material says it: its base colour, its emission
-/// and whether it is cut out; none if it does not draw it. Its texture is the model's own.
+/// What the model pipeline draws `material` with, as a model's own material says it: its first layer's base colour and
+/// emission, their factors, and whether it is cut out; none if it does not draw it. Its texture is the model's own.
 pub fn model(material: &Material) -> Option<tomori_assets::Material> {
     (pipeline(material)? == Pipeline::Models).then(|| {
-        let mut model = tomori_assets::Material::new(String::new(), material.base_color)
-            .with_emissive(material.emissive);
+        let layer = material.layer();
+        let mut model = tomori_assets::Material::new(String::new(), layer.base_color.factor())
+            .with_emissive(layer.emissive.factor());
         model.name = None;
         model.masked = material.alpha == Alpha::Mask;
         model
@@ -87,8 +89,9 @@ mod tests {
             Material::new(Shading::Own).with_lamps(true),
             Material::new(Shading::Own).with_alpha(Alpha::Mask),
             Material::new(Shading::Unlit).with_lamps(true),
+            Material::new(Shading::PhysicallyBased),
         ] {
-            assert_eq!(drawn(material), None, "{material:?}");
+            assert_eq!(drawn(material.clone()), None, "{material:?}");
         }
     }
 

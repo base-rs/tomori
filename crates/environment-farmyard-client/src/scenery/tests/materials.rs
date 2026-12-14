@@ -87,8 +87,14 @@ fn the_farmyard_s_models_are_drawn_through_the_world_s_materials_as_they_were_up
         assert_eq!(plaques.alpha, Alpha::Blend);
         // The coop's paint, as the world says it, is drawn so.
         let paint = farmyard.coop.painted[0];
-        let kept = *world.material(paint).unwrap();
-        world.material_mut(paint).unwrap().base_color = glam::Vec4::new(0.0, 0.0, 1.0, 1.0);
+        let kept = world.material(paint).unwrap().clone();
+        *world
+            .material_mut(paint)
+            .unwrap()
+            .layer_mut()
+            .unwrap()
+            .base_color
+            .factor_mut() = glam::Vec4::new(0.0, 0.0, 1.0, 1.0);
         let painted = frame(&mut farmyard, &mut world);
         assert_eq!(farmyard.coop.repainted, 1);
         assert_ne!(painted, after);
@@ -101,5 +107,45 @@ fn the_farmyard_s_models_are_drawn_through_the_world_s_materials_as_they_were_up
         assert_eq!(frame(&mut farmyard, &mut world), after);
         assert_eq!(farmyard.coop.repainted, 2);
         assert!(pollster::block_on(scope.pop()).is_none());
+    });
+}
+
+/// The census of the farmyard's materials, its hens' among them: in each tier, the shader variants they need and the
+/// reads a pixel of each costs, within the tier's budget. Set `TOMORI_MATERIAL_CENSUS` to print it.
+#[test]
+fn the_census_of_the_farmyard_s_materials_keeps_each_tier_s_budget() {
+    test_gpu::with(|test_gpu::Gpu { device, queue, .. }| {
+        let mut farmyard = with_hens(&device, &queue, 32, 32);
+        let mut world = World::new();
+        let root = world.add_root();
+        farmyard.submit(&mut world, root);
+        let census = tomori_render::world::Census::of(world.materials(root));
+        if std::env::var_os("TOMORI_MATERIAL_CENSUS").is_some() {
+            eprintln!(
+                "The farmyard's {} materials:\n{census}",
+                world.materials(root).count()
+            );
+        }
+        assert_eq!(census.overruns(), []);
+        // Its models' colours are their factors, read from no texture yet, so no tier reads any, and every tier draws
+        // them by the same few variants: stylised, opaque or cut out; the ferns' own pipeline; the plaques unlit.
+        for tier in &census.tiers {
+            assert_eq!(tier.most_reads(), 0, "{}", tier.tier);
+            assert!(tier.dropped.iter().all(|dropped| *dropped == 0));
+            assert_eq!(tier.variants, census.tiers[0].variants);
+        }
+        let variants: Vec<_> = census.tiers[0]
+            .variants
+            .iter()
+            .map(|(variant, _)| (variant.shading, variant.alpha))
+            .collect();
+        for drawn in [
+            (Shading::Stylised, Alpha::Opaque),
+            (Shading::Custom(0), Alpha::Opaque),
+            (Shading::Unlit, Alpha::Blend),
+        ] {
+            assert!(variants.contains(&drawn), "{drawn:?} in {variants:?}");
+        }
+        assert!(variants.len() <= 6, "{variants:?}");
     });
 }

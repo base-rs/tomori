@@ -749,7 +749,7 @@ impl Renderer {
                                 .unwrap_or(Vec3::ZERO)
                                 .to_array(),
                             uv: primitive
-                                .uvs
+                                .texture_coordinate_set(0)
                                 .get(index)
                                 .copied()
                                 .unwrap_or_default()

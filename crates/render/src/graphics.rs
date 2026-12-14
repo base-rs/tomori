@@ -2009,9 +2009,10 @@ mod tests {
             let world = renderer.world();
             let material = |item| {
                 let material = world.item(item).and_then(|item| item.material);
-                *world
+                world
                     .material(material.expect("it names a material"))
                     .unwrap()
+                    .clone()
             };
             // Tomori's cubes are drawn by the swarm's pipeline, without a glow of their own.
             let cubes = material(renderer.submitted.cubes);

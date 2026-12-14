@@ -2,14 +2,18 @@
 // Copyright, 2026, by Samuel Williams.
 
 //! A frame costs no allocation: once what is placed stops growing, giving the world its views, placing what moves and
-//! painting its parts, culling and lighting each instance by its material allocate nothing, so that the indirection costs the headset's frame no time in
+//! painting its parts, changing a material and reducing it to what its tier samples, culling and lighting each instance
+//! by its material allocate nothing, so that the indirection costs the headset's frame no time in
 //! the allocator. Counted on the test's thread only, as the world uses no other, so that what the test harness
 //! allocates on its own threads meanwhile is not.
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 
-use glam::{Mat4, Quat, Vec3};
-use tomori_world::{Aabb, Item, Layer, Light, Material, Mobility, Shading, World};
+use glam::{Mat4, Quat, Vec3, Vec4};
+use tomori_world::{
+    Aabb, Coordinates, Digest, Input, Item, Layer, Light, Material, Mobility, Shading, Surface,
+    TextureReference, UniqueTexture, World, material,
+};
 
 /// The system's allocator, counting what each thread allocates.
 struct Counting;
@@ -78,7 +82,34 @@ fn a_frame_allocates_nothing_once_what_is_placed_stops_growing() {
     // The hens' feathers and comb, their parts painted each frame as they are placed, and Tomori's cubes, which are lit
     // by no lamp.
     let feathers = world.add_material(scenery, Material::new(Shading::Stylised));
-    let comb = world.add_material(scenery, Material::new(Shading::Stylised));
+    // The comb layered, of textures and a unique texture, so that reducing it to its features is counted too.
+    let tiled = |name: &str| {
+        material::Layer::DEFAULT.with_base_color(Input::texture(
+            TextureReference::new(Digest::of(name.as_bytes()), Vec4::ONE),
+            Coordinates::TopDown,
+            0.1,
+            Vec4::ONE,
+        ))
+    };
+    let comb = world.add_material(
+        scenery,
+        Material::new(Shading::Stylised)
+            .with_surface(Surface::Layered {
+                layers: ["red", "pink", "dark", "pale", "spotted"]
+                    .into_iter()
+                    .map(tiled)
+                    .collect(),
+                weights: material::WeightSource::Product(vec![
+                    material::WeightSource::Vertex,
+                    material::WeightSource::Unique,
+                ]),
+                transition: material::Transition::Height { depth: 0.1 },
+            })
+            .with_unique(UniqueTexture {
+                set: material::UniqueSet(0),
+                textures: vec![[material::Channel::Occlusion; 4]],
+            }),
+    );
     let hens =
         world.add(Item::new(scenery, Layer::Opaque, Mobility::Dynamic).with_material(feathers));
     let own = world.add_material(space, Material::new(Shading::Own));
@@ -118,9 +149,19 @@ fn a_frame_allocates_nothing_once_what_is_placed_stops_growing() {
             }),
         );
         world.light_mut(lamp).unwrap().intensity = 1.0 + turned.sin() * 0.1;
-        world.material_mut(comb).unwrap().emissive.x = turned.sin().abs();
+        world
+            .material_mut(comb)
+            .unwrap()
+            .layer_mut()
+            .unwrap()
+            .emissive
+            .factor_mut()
+            .x = turned.sin().abs();
         world.cull();
+        // What the tier samples of a material, though a renderer reduces it when it changes rather than each frame.
+        let features = world.material(comb).unwrap().features(world.tier());
         world.seen(static_item).iter().filter(|seen| **seen).count()
+            + features.reads
             + world.lit(static_item).map(<[_]>::len).sum::<usize>()
             + usize::from(world.instance_material(hens, 2).is_some())
     };

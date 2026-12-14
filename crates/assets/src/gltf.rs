@@ -17,8 +17,8 @@ use serde::Deserialize;
 
 use crate::Error;
 use crate::model::{
-    Animation, Channel, INFLUENCES, Interpolation, Limits, Material, Mesh, Model, Node, Primitive,
-    Property, Skin, Texture, Transform,
+    Animation, Channel, INFLUENCES, Interpolation, LAYER_WEIGHT_SETS, Limits, Material, Mesh,
+    Model, Node, Primitive, Property, Skin, TEXTURE_COORDINATE_SETS, Texture, Transform,
 };
 
 const MAGIC: u32 = 0x4654_6c67;
@@ -497,18 +497,41 @@ impl<'a> Reader<'a> {
                 .map(|normal| normal.try_normalize().unwrap_or(Vec3::Y))
                 .collect();
         }
-        if let Some(uv) = info.attributes.get("TEXCOORD_0") {
-            let elements = self.elements(*uv, &[Kind::Vec2], &[5121, 5123, 5126], count)?;
+        for set in 0..TEXTURE_COORDINATE_SETS {
+            let Some(coordinates) = info.attributes.get(&format!("TEXCOORD_{set}")) else {
+                continue;
+            };
+            let elements =
+                self.elements(*coordinates, &[Kind::Vec2], &[5121, 5123, 5126], count)?;
             if elements.component != 5126 && !elements.normalized {
                 return Err(Error::invalid(
                     "integer texture coordinates must be normalized",
                 ));
             }
-            primitive.uvs = elements
-                .vectors()
-                .into_iter()
-                .map(|v| Vec2::new(v.x, v.y))
-                .collect();
+            primitive = primitive.with_texture_coordinates(
+                set,
+                elements
+                    .vectors()
+                    .into_iter()
+                    .map(|v| Vec2::new(v.x, v.y))
+                    .collect(),
+            );
+        }
+        if let Some(tangents) = info.attributes.get("TANGENT") {
+            primitive.tangents = self
+                .elements(*tangents, &[Kind::Vec4], &[5126], count)?
+                .vectors();
+        }
+        // Contiguous from the first, as glTF numbers its sets.
+        for set in 0..LAYER_WEIGHT_SETS {
+            let Some(weights) = info.attributes.get(&format!("_LAYER_WEIGHTS_{set}")) else {
+                break;
+            };
+            let elements = self.elements(*weights, &[Kind::Vec4], &[5121, 5123, 5126], count)?;
+            if elements.component != 5126 && !elements.normalized {
+                return Err(Error::invalid("integer layer weights must be normalized"));
+            }
+            primitive.layer_weights.push(elements.vectors());
         }
         if let Some(color) = info.attributes.get("COLOR_0") {
             let elements = self.elements(
@@ -583,9 +606,22 @@ impl<'a> Reader<'a> {
         }
         for (what, length) in [
             ("normals", primitive.normals.len()),
-            ("texture coordinates", primitive.uvs.len()),
+            ("tangents", primitive.tangents.len()),
             ("colours", primitive.colors.len()),
-        ] {
+        ]
+        .into_iter()
+        .chain(
+            primitive
+                .texture_coordinates
+                .iter()
+                .map(|set| ("texture coordinates", set.len())),
+        )
+        .chain(
+            primitive
+                .layer_weights
+                .iter()
+                .map(|set| ("layer weights", set.len())),
+        ) {
             if length != 0 && length != count {
                 return Err(Error::invalid(format!(
                     "a primitive has {length} {what} for {count} vertices"

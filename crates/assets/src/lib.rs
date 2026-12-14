@@ -43,8 +43,8 @@ pub use gltf::read;
 pub use instance::{Draw, Instance};
 pub use library::{Directory, Embedded, Library, Source};
 pub use model::{
-    Animation, Channel, INFLUENCES, Interpolation, Limits, Material, Mesh, Model, Node, Primitive,
-    Property, Skin, Texture, Transform,
+    Animation, Channel, INFLUENCES, Interpolation, LAYER_WEIGHT_SETS, Limits, Material, Mesh,
+    Model, Node, Primitive, Property, Skin, Streams, TEXTURE_COORDINATE_SETS, Texture, Transform,
 };
 pub use pose::{Pose, deformed, joint_matrices};
 pub use reference::{AssetRef, Digest};

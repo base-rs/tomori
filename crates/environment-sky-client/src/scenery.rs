@@ -169,6 +169,57 @@ mod tests {
         assert_eq!(declared[0].1, floors);
     }
 
+    /// The census of Sky's materials: its platform's and its clouds', each by a pipeline of its own, reading nothing
+    /// that its materials declare, in every tier, listed whole.
+    #[test]
+    fn the_census_of_sky_s_materials_keeps_each_tier_s_budget() {
+        tomori_render::test_gpu::with(|gpu| {
+            let mut sky = Sky::new(
+                &gpu.device,
+                &gpu.queue,
+                wgpu::TextureFormat::Rgba8UnormSrgb,
+                16,
+                16,
+            );
+            let mut world = World::new();
+            let root = world.add_root();
+            sky.submit(&mut world, root);
+            let census = tomori_render::world::Census::of(world.materials(root));
+            assert_eq!(census.overruns(), []);
+            // Listed whole, as small as it is.
+            let listed: String = tomori_render::world::Tier::ALL
+                .into_iter()
+                .map(|tier| {
+                    let budget = tier.budget();
+                    format!(
+                        "{tier}: 2 variants, of {}; at most 0 reads a pixel, of {}\n  \
+                         1 × Custom(0), Opaque, hazed; 1 layers, 0 sampled\n  \
+                         1 × Custom(1), Blend, hazed; 1 layers, 0 sampled\n",
+                        budget.variants, budget.reads
+                    )
+                })
+                .collect();
+            assert_eq!(census.to_string(), listed);
+            for tier in &census.tiers {
+                let drawn: Vec<_> = tier
+                    .variants
+                    .iter()
+                    .map(|(variant, count)| (variant.shading, variant.alpha, *count))
+                    .collect();
+                assert_eq!(
+                    drawn,
+                    [
+                        (super::PLATFORM, Alpha::Opaque, 1),
+                        (super::CLOUDS, Alpha::Blend, 1)
+                    ],
+                    "{}",
+                    tier.tier
+                );
+                assert_eq!(tier.reads, [0, 0]);
+            }
+        });
+    }
+
     #[test]
     fn sky_s_platform_is_drawn_only_where_the_eyes_may_see_it() {
         tomori_render::test_gpu::with(|gpu| {

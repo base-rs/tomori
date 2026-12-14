@@ -429,7 +429,7 @@ impl Drawn {
                 self.painted.extend(
                     self.materials
                         .iter()
-                        .map(|material| world.add_material(root, *material)),
+                        .map(|material| world.add_material(root, material.clone())),
                 );
                 *self
                     .item

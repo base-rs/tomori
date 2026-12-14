@@ -1,17 +1,27 @@
 // Released under the MIT License.
 // Copyright, 2026, by Samuel Williams.
 
-//! Materials: how what an item draws is shaded, described once and without a GPU, so that each render path reads what
-//! it can afford of it. See `design/rendering.md` and `docs/proposals/rendering-architecture.md`, section 8.
+//! Materials: how what an item draws is shaded, described once and without a GPU, so that each tier reads what it can
+//! afford of it. See `design/rendering.md` and `docs/proposals/material-model.md`.
 //!
-//! Today's renderer reads a material's shading model, its base colour and emission, its alpha mode and its flags, and
-//! draws it by the pipeline its shading model names, as before: `tomori-render`'s `materials` maps one to the other.
-//! Its textures, by digest, and its roughness and metalness are carried for the render paths still to come, and
-//! nothing reads them yet.
-use glam::{Vec3, Vec4};
+//! A [`Material`] holds a shading model, a [`Surface`] of one or more [`Layer`]s, each of [`Input`]s, a constant, a
+//! texture read by its [`Coordinates`] or a procedural function, and a [`UniqueTexture`], a texture of each chunk or
+//! instance of its own. Whatever its inputs, it makes one glTF metallic-roughness surface at every pixel, which its
+//! shading model lights. [`Material::features`] reduces it to what a tier samples and computes, the key of the shader
+//! variant that draws it and its count of reads; a [`crate::Census`] counts them for everything an environment declares.
+//!
+//! Today's renderer reads a material's shading model, its first layer's base colour and emission, its glow, its alpha
+//! mode and its flags, and draws it by the pipeline its shading model names, as before: `tomori-render`'s `materials`
+//! maps one to the other. Its textures, by digest, its roughness and metalness, its other layers and its unique texture
+//! are carried for the pipelines still to come, and nothing draws them yet.
+use glam::{Vec2, Vec3, Vec4};
 use tomori_assets::Digest;
 
 use crate::world::Key;
+
+mod features;
+
+pub use features::{Features, Functions, Maps, Modes, Variant, Weights};
 
 /// A material kept in a world, by its slot and that slot's generation, so that one removed is never mistaken for one
 /// added in its place.
@@ -22,16 +32,20 @@ pub struct MaterialId(pub(crate) Key);
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Shading {
     /// Faceted, each face by its own normal, lit by its root's environment light and its own few lamps with the
-    /// stylised falloff and wrap: the farmyard's models.
+    /// stylised falloff and wrap: the farmyard's models. It reads its surface's base colour, normal and occlusion, and
+    /// not its roughness or metalness.
     #[default]
     Stylised,
+    /// glTF's metallic-roughness, on Filament's mobile BRDF, drawn [`Shading::Stylised`] in [`crate::Tier::Low`]; not yet
+    /// drawn by any pipeline.
+    PhysicallyBased,
     /// Lit by Tomori's own soft light from above, whatever the environment's: Tomori's cubes, among them the swarm,
-    /// workers, rings and rays, and the others' swarms.
+    /// workers, rings and rays, and the others' swarms; glowing by the material's [`Material::glow`].
     Own,
-    /// Its colour as it is, unshaded: panels, walls, signs, labels and plaques.
+    /// Its colour as it is, unshaded: panels, walls, signs, labels and plaques. It reads base colour and emission.
     Unlit,
     /// Drawn by a pipeline of its scenery's own, by the number the scenery gives it: the farmyard's ferns, Sky's
-    /// platform and clouds.
+    /// platform and clouds. It may read the material's inputs as the others do.
     Custom(u32),
 }
 
@@ -47,26 +61,356 @@ pub enum Alpha {
     Blend,
 }
 
-/// How something drawn is shaded: its shading model; its base colour, which multiplies the colours its vertices or
-/// instances carry, as glTF's base colour factor does, and the texture it may be read from; its roughness, metalness
-/// and normal map; the light it gives off; how it covers what is behind it; and whether it is hazed and lit by its
-/// root's lights.
+/// A texture, by the digest of its bytes in the content store, and its mean, linear RGBA, as whoever made it recorded
+/// it: what a tier that does not sample it draws in its place.
 #[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TextureReference {
+    pub digest: Digest,
+    pub mean: Vec4,
+}
+
+impl TextureReference {
+    /// The texture `digest` names, of mean `mean`.
+    pub fn new(digest: Digest, mean: Vec4) -> Self {
+        Self { digest, mean }
+    }
+}
+
+/// glTF's `KHR_texture_transform`: a set's coordinates scaled, then turned, then offset.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TextureTransform {
+    pub offset: Vec2,
+    /// Radians, counterclockwise.
+    pub rotation: f32,
+    pub scale: Vec2,
+}
+
+impl Default for TextureTransform {
+    /// None: the coordinates as they are.
+    fn default() -> Self {
+        Self {
+            offset: Vec2::ZERO,
+            rotation: 0.0,
+            scale: Vec2::ONE,
+        }
+    }
+}
+
+/// Where a texture input's coordinates come from, each input by its own.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Coordinates {
+    /// The mesh's own set `set`, `TEXCOORD_n`, from 0 to 3, as `transform` changes them: authored, or generated by the
+    /// code that builds the shape where it knows a natural mapping, as up a trunk, or a rock that its generator unwraps.
+    Set {
+        set: u8,
+        transform: TextureTransform,
+    },
+    /// World x and z: ground, continuous over faces and chunks.
+    TopDown,
+    /// Each face's own plane, upright where it stands: the fallback for geometry without coordinates.
+    #[default]
+    FacePlane,
+    /// Three reads along the axes, blended by the normal raised to `sharpness`, for smooth meshes; drawn as
+    /// [`Coordinates::FacePlane`] in High.
+    Triplanar { sharpness: f32 },
+    /// World position in 3D, for procedural functions.
+    Solid,
+}
+
+/// How a tiling texture varies so that its repeats do not show.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Variation {
+    /// Each piece turned by its instance's variation seed.
+    pub turn: bool,
+    /// Each piece shifted by it.
+    pub shift: bool,
+    /// Three reads blended by a hash of the tile, in Ultra only.
+    pub stochastic: bool,
+}
+
+/// A function of a [`Input::Procedural`], evaluated in the shader.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Function {
+    /// Rings spreading over water, cheap: High and Ultra.
+    Ripples,
+    /// Darker and smoother below a height, as by a river, cheap: High and Ultra.
+    Wetness,
+    /// Solid noise in world space, Ultra only.
+    Noise,
+}
+
+impl Function {
+    /// The least tier that computes it; those below draw its input's factor in its place.
+    pub fn tier(self) -> crate::Tier {
+        match self {
+            Function::Ripples | Function::Wetness => crate::Tier::High,
+            Function::Noise => crate::Tier::Ultra,
+        }
+    }
+}
+
+/// A texture read for an input: which texture, by which coordinates, how many metres a tile, how its tiles vary, and
+/// the factor its texels are multiplied by.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TextureInput<T> {
+    pub texture: TextureReference,
+    pub coordinates: Coordinates,
+    /// Metres a tile, where the coordinates are in metres: all but [`Coordinates::Set`]'s, which the transform scales.
+    pub scale: f32,
+    pub variation: Variation,
+    pub factor: T,
+}
+
+/// One input of a layer: a constant, a texture read by its coordinates times a factor, or a procedural function.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Input<T> {
+    Constant(T),
+    Texture(TextureInput<T>),
+    /// Evaluated in the shader by the tiers that compute `function`; `factor` in those that do not.
+    Procedural {
+        function: Function,
+        parameters: Vec4,
+        factor: T,
+    },
+}
+
+impl<T: Copy> Input<T> {
+    /// `texture`, read by `coordinates`, a tile `scale` metres, unvaried, times `factor`.
+    pub fn texture(
+        texture: TextureReference,
+        coordinates: Coordinates,
+        scale: f32,
+        factor: T,
+    ) -> Self {
+        Input::Texture(TextureInput {
+            texture,
+            coordinates,
+            scale,
+            variation: Variation::default(),
+            factor,
+        })
+    }
+
+    /// The constant, or the factor a texture or function is multiplied by: what today's pipelines draw.
+    pub fn factor(&self) -> T {
+        match self {
+            Input::Constant(value) => *value,
+            Input::Texture(texture) => texture.factor,
+            Input::Procedural { factor, .. } => *factor,
+        }
+    }
+
+    /// The constant or factor, to change it.
+    pub fn factor_mut(&mut self) -> &mut T {
+        match self {
+            Input::Constant(value) => value,
+            Input::Texture(texture) => &mut texture.factor,
+            Input::Procedural { factor, .. } => factor,
+        }
+    }
+
+    /// This input, its constant or factor `factor`, its texture or function kept.
+    pub fn with_factor(mut self, factor: T) -> Self {
+        *self.factor_mut() = factor;
+        self
+    }
+
+    /// The texture it reads, if it reads one.
+    pub fn read(&self) -> Option<&TextureInput<T>> {
+        match self {
+            Input::Texture(texture) => Some(texture),
+            _ => None,
+        }
+    }
+}
+
+/// One surface of glTF's metallic-roughness, each part an input: what a pixel of a material is made of, alone or
+/// blended with other layers.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Layer {
+    /// Linear RGBA, multiplying the colours a mesh's vertices or instances carry, as glTF's base colour factor does:
+    /// white draws them as they are. A texture's alpha is its height, for height-aware blending.
+    pub base_color: Input<Vec4>,
+    /// A tangent-space normal map's scale; a constant is a flat normal, each face's own.
+    pub normal: Input<f32>,
+    /// Occlusion, from 0, wholly shut in, to 1, open; roughness, from 0, a mirror, to 1, wholly diffuse; and metalness,
+    /// from 0, a dielectric, to 1, a metal: glTF's occlusion and metallic-roughness textures in one, as `ORM` packs them.
+    pub occlusion_roughness_metalness: Input<Vec3>,
+    /// Light it gives off, linear RGB, as a lantern's glass does.
+    pub emissive: Input<Vec3>,
+    /// How high it stands among other layers, from 0 to 1, where they meet.
+    pub height: Input<f32>,
+}
+
+impl Layer {
+    /// White, open, wholly rough and not metal, flat, giving off no light, and half high.
+    pub const DEFAULT: Layer = Layer {
+        base_color: Input::Constant(Vec4::ONE),
+        normal: Input::Constant(1.0),
+        occlusion_roughness_metalness: Input::Constant(Vec3::new(1.0, 1.0, 0.0)),
+        emissive: Input::Constant(Vec3::ZERO),
+        height: Input::Constant(0.5),
+    };
+
+    /// This layer, of base colour `base_color`.
+    pub fn with_base_color(self, base_color: Input<Vec4>) -> Self {
+        Self { base_color, ..self }
+    }
+
+    /// This layer, its normals bent by `normal`.
+    pub fn with_normal(self, normal: Input<f32>) -> Self {
+        Self { normal, ..self }
+    }
+
+    /// This layer, of occlusion, roughness and metalness `occlusion_roughness_metalness`.
+    pub fn with_occlusion_roughness_metalness(
+        self,
+        occlusion_roughness_metalness: Input<Vec3>,
+    ) -> Self {
+        Self {
+            occlusion_roughness_metalness,
+            ..self
+        }
+    }
+
+    /// This layer, giving off `emissive`.
+    pub fn with_emissive(self, emissive: Input<Vec3>) -> Self {
+        Self { emissive, ..self }
+    }
+
+    /// This layer, as high as `height`.
+    pub fn with_height(self, height: Input<f32>) -> Self {
+        Self { height, ..self }
+    }
+}
+
+impl Default for Layer {
+    fn default() -> Self {
+        Self::DEFAULT
+    }
+}
+
+/// A rule weighing a layer by where a pixel is, from none at `start` to wholly at `end`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Rule {
+    /// By how much its face looks up: the cosine of its normal's angle from up.
+    Slope { start: f32, end: f32 },
+    /// By its height in its root's coordinates, in metres.
+    Height { start: f32, end: f32 },
+}
+
+/// Where a layered surface's weights come from.
+#[derive(Clone, Debug, PartialEq)]
+pub enum WeightSource {
+    /// The mesh's layer weights, four to a set, at each corner.
+    Vertex,
+    /// The unique texture's weight channels.
+    Unique,
+    /// A rule for every layer past the first, in order.
+    Rule(Vec<Rule>),
+    /// Each of these multiplied together.
+    Product(Vec<WeightSource>),
+}
+
+/// How a layered surface's layers meet.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Transition {
+    /// Cross-faded by their weights.
+    #[default]
+    Blend,
+    /// By each layer's height added to its weight, sharpened to `depth`, so that grass gives way to gravel between the
+    /// stones: `max(h_i + w_i - max_j(h_j + w_j) + depth, 0)`.
+    Height { depth: f32 },
+}
+
+/// What a material's pixels are made of: one layer, or a list of layers of any length, ordered from the most prominent
+/// to the faintest, weighted and meeting as they say. A tier keeps as many as its budget, [`crate::TierBudget::layers`],
+/// dropping the faintest.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Surface {
+    /// One layer, boxed, so that a surface is as small as a list of them.
+    Single(Box<Layer>),
+    Layered {
+        layers: Vec<Layer>,
+        weights: WeightSource,
+        transition: Transition,
+    },
+}
+
+impl Surface {
+    /// The surface of `layer` alone.
+    pub fn single(layer: Layer) -> Self {
+        Surface::Single(Box::new(layer))
+    }
+
+    /// Its layers, the most prominent first.
+    pub fn layers(&self) -> &[Layer] {
+        match self {
+            Surface::Single(layer) => std::slice::from_ref(&**layer),
+            Surface::Layered { layers, .. } => layers,
+        }
+    }
+
+    /// Its layers, to change them.
+    pub fn layers_mut(&mut self) -> &mut [Layer] {
+        match self {
+            Surface::Single(layer) => std::slice::from_mut(&mut **layer),
+            Surface::Layered { layers, .. } => layers,
+        }
+    }
+}
+
+impl Default for Surface {
+    fn default() -> Self {
+        Surface::single(Layer::DEFAULT)
+    }
+}
+
+/// A unique set, by the number its environment gives it, such as the farmyard's ground: the environment maps it to the
+/// digests of its current bake, so that a new bake changes what is bound, never the material.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct UniqueSet(pub u32);
+
+/// What one channel of a unique texture holds.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Channel {
+    #[default]
+    Unused,
+    /// The macro colour's red, green or blue, multiplying the layers' colour: the variation at 1 to 20 m that tiling
+    /// cannot give.
+    MacroRed,
+    MacroGreen,
+    MacroBlue,
+    /// Occlusion, baked.
+    Occlusion,
+    /// The weight of the layer of that index.
+    Weight(u8),
+    /// Wetness, darker and smoother.
+    Wetness,
+    /// Wear.
+    Wear,
+}
+
+/// A material's unique texture: small textures of each chunk or instance of its own, baked on the server and read by
+/// texture coordinate set 1, each of four channels, holding what each channel says. Each is 256² a chunk, about 2.7 cm a
+/// texel on a 7 m chunk, at the maintainer's decision.
+#[derive(Clone, Debug, PartialEq)]
+pub struct UniqueTexture {
+    pub set: UniqueSet,
+    /// Each texture's channels, red, green, blue and alpha.
+    pub textures: Vec<[Channel; 4]>,
+}
+
+/// How something drawn is shaded: its shading model; its surface, of one or more layers; its unique texture, if it has
+/// one; how much of its colour is light of its own; how it covers what is behind it; and whether it is hazed and lit by
+/// its root's lights.
+#[derive(Clone, Debug, PartialEq)]
 pub struct Material {
     pub shading: Shading,
-    /// Linear RGBA: white draws the colours of the vertices or instances as they are.
-    pub base_color: Vec4,
-    /// The base colour's texture, by the digest of its bytes in the content store; not yet sampled.
-    pub base_color_texture: Option<Digest>,
-    /// From 0, a mirror, to 1, wholly diffuse; not yet read.
-    pub roughness: f32,
-    /// From 0, a dielectric, to 1, a metal; not yet read.
-    pub metalness: f32,
-    /// A tangent-space normal map, by digest; not yet sampled.
-    pub normal_texture: Option<Digest>,
-    /// Light it gives off, linear RGB, as a lantern's glass does.
-    pub emissive: Vec3,
-    /// How much of its colour is light of its own, unshaded, from 0 to 1, as the others' swarms glow.
+    pub surface: Surface,
+    pub unique: Option<UniqueTexture>,
+    /// How much of its colour is light of its own, unshaded, from 0 to 1, as the others' swarms glow: read by
+    /// [`Shading::Own`] only.
     pub glow: f32,
     pub alpha: Alpha,
     /// Whether it fades into its environment's haze by the shared haze, as everything drawn in the world does but what
@@ -77,17 +421,13 @@ pub struct Material {
 }
 
 impl Material {
-    /// Shaded `shading`, white, wholly rough and not metal, untextured, giving off no light, opaque and hazed, and
-    /// lit by its root's lights if it is [`Shading::Stylised`].
+    /// Shaded `shading`, of one layer, white, open, wholly rough and not metal, untextured, giving off no light, with no
+    /// unique texture, opaque and hazed, and lit by its root's lights if it is [`Shading::Stylised`].
     pub fn new(shading: Shading) -> Self {
         Self {
             shading,
-            base_color: Vec4::ONE,
-            base_color_texture: None,
-            roughness: 1.0,
-            metalness: 0.0,
-            normal_texture: None,
-            emissive: Vec3::ZERO,
+            surface: Surface::default(),
+            unique: None,
             glow: 0.0,
             alpha: Alpha::Opaque,
             hazed: true,
@@ -95,39 +435,43 @@ impl Material {
         }
     }
 
-    /// This material, of base colour `base_color`, linear RGBA.
-    pub fn with_base_color(self, base_color: Vec4) -> Self {
-        Self { base_color, ..self }
+    /// Its most prominent layer, or, for a surface of none, the default layer.
+    pub fn layer(&self) -> &Layer {
+        self.surface.layers().first().unwrap_or(&Layer::DEFAULT)
     }
 
-    /// This material, its base colour read from the texture `digest` names.
-    pub fn with_base_color_texture(self, digest: Digest) -> Self {
+    /// Its most prominent layer, to change it, if it has one.
+    pub fn layer_mut(&mut self) -> Option<&mut Layer> {
+        self.surface.layers_mut().first_mut()
+    }
+
+    /// This material, its most prominent layer of base colour `base_color`, linear RGBA, its texture, if any, kept.
+    pub fn with_base_color(mut self, base_color: Vec4) -> Self {
+        if let Some(layer) = self.layer_mut() {
+            layer.base_color = layer.base_color.with_factor(base_color);
+        }
+        self
+    }
+
+    /// This material, its most prominent layer giving off `emissive`, its texture, if any, kept.
+    pub fn with_emissive(mut self, emissive: Vec3) -> Self {
+        if let Some(layer) = self.layer_mut() {
+            layer.emissive = layer.emissive.with_factor(emissive);
+        }
+        self
+    }
+
+    /// This material, of `surface`.
+    pub fn with_surface(self, surface: Surface) -> Self {
+        Self { surface, ..self }
+    }
+
+    /// This material, reading `unique`.
+    pub fn with_unique(self, unique: UniqueTexture) -> Self {
         Self {
-            base_color_texture: Some(digest),
+            unique: Some(unique),
             ..self
         }
-    }
-
-    /// This material, `roughness` rough and `metalness` metal.
-    pub fn with_surface(self, roughness: f32, metalness: f32) -> Self {
-        Self {
-            roughness,
-            metalness,
-            ..self
-        }
-    }
-
-    /// This material, its normals bent by the normal map `digest` names.
-    pub fn with_normal_texture(self, digest: Digest) -> Self {
-        Self {
-            normal_texture: Some(digest),
-            ..self
-        }
-    }
-
-    /// This material, giving off `emissive`.
-    pub fn with_emissive(self, emissive: Vec3) -> Self {
-        Self { emissive, ..self }
     }
 
     /// This material, `glow` of its colour its own light.
