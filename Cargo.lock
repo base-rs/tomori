@@ -4260,6 +4260,7 @@ dependencies = [
  "tomori-environment",
  "tomori-physics",
  "tomori-protocol",
+ "tomori-texture-generator",
 ]
 
 [[package]]

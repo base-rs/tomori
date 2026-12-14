@@ -51,8 +51,8 @@ fn a_recipe_makes_the_same_bytes_every_time_and_another_seed_others() {
     assert_eq!(
         pinned,
         [
-            0xe61e_5ae0_6040_b637,
-            0x6fe8_2c82_86a4_aed3,
+            0x8b78_9582_6e78_660e,
+            0x8c9a_e856_b5fe_7241,
             0xdd77_4ffb_30cd_750b
         ],
         "{pinned:x?}"

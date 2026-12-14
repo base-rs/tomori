@@ -23,6 +23,7 @@ use tomori_assets::bounds::{Aabb, Tally};
 use tomori_assets::{Instance, Library, Model};
 use tomori_render::models::{Batch, GpuModel, Lamp, Lighting, Renderer};
 use tomori_render::scenery::{Scenery, Target, Views};
+use tomori_render::textures::Compression;
 use tomori_render::world::{
     Alpha, EnvironmentLight, Item, ItemId, Layer, Light, LightId, Material, MaterialId, Mobility,
     RootId, Shading, Tier, World,
@@ -39,6 +40,7 @@ use tomori_environment_farmyard::ferns::{self, Detail, Fern};
 use tomori_environment_farmyard::layout;
 use tomori_environment_farmyard::props::{self, evening, palette};
 use tomori_environment_farmyard::terrace;
+use tomori_environment_farmyard::textures;
 use tomori_environment_farmyard::trail;
 use tomori_render::ui_panel::{Canvas, Panel, Pipeline};
 use tomori_scene::ui_text::{Row, Style};
@@ -372,6 +374,8 @@ struct Drawn {
     repainted: usize,
     /// The tier its materials' variants were compiled for.
     compiled: Option<Tier>,
+    /// Its model's materials' names, by which earth, stone and bark are known.
+    names: Vec<Option<String>>,
 }
 
 impl Drawn {
@@ -392,6 +396,11 @@ impl Drawn {
             batch,
             item: None,
             materials: model.materials.iter().map(Material::from).collect(),
+            names: model
+                .materials
+                .iter()
+                .map(|material| material.name.clone())
+                .collect(),
             painted: Vec::new(),
             repainted: 0,
             compiled: None,
@@ -447,6 +456,17 @@ impl Drawn {
                 .materials(&self.model)
                 .map(|material| material.map(|material| painted[material])),
         );
+    }
+
+    /// Lay its materials named for the farmyard's surfaces, earth, stone and bark, with their textures in the compressed
+    /// form `form` a device samples, if it samples one, before it is submitted.
+    fn lay(&mut self, form: Option<Compression>) {
+        for (material, name) in self.materials.iter_mut().zip(&self.names) {
+            let surface = name.as_deref().and_then(textures::Surface::named);
+            if let Some((surface, form)) = surface.zip(form) {
+                *material = surfaces::laid(material.clone(), surface, form);
+            }
+        }
     }
 
     /// Draw each of its model's materials as `world` says it in its tier, as the material pipeline draws it, writing only
@@ -1358,8 +1378,10 @@ pub struct Farmyard {
     /// lit by, each by those listed for it, if `listed`, or by every one.
     lit: Option<Vec<Lamp>>,
     listed: bool,
-    /// The device, which compiles its materials' variants as its tier is first known.
+    /// The device, which compiles its materials' variants as its tier is first known, and loads its surfaces'
+    /// textures as they arrive in `textures`, the program's library unless told otherwise.
     device: wgpu::Device,
+    textures: &'static Library,
 }
 
 impl Farmyard {
@@ -1499,6 +1521,50 @@ impl Farmyard {
             lit: None,
             listed: true,
             device: device.clone(),
+            textures: Library::shared(),
+        }
+        .expecting(device)
+    }
+
+    /// Expect its surfaces' textures in the compressed form `device` samples, if it samples one, which it loads as they
+    /// arrive, and lay its earth, stone and bark with them.
+    fn expecting(mut self, device: &wgpu::Device) -> Self {
+        let form = Compression::sampled(device.features());
+        self.models
+            .expect_textures(form.into_iter().flat_map(surfaces::expected));
+        let Self {
+            yard,
+            coop,
+            campsite,
+            sticks,
+            logs,
+            beach,
+            stones,
+            backdrop,
+            ..
+        } = &mut self;
+        for drawn in [yard, coop, campsite, sticks, logs, beach, stones]
+            .into_iter()
+            .chain([
+                &mut backdrop.trail,
+                &mut backdrop.terrace,
+                &mut backdrop.foothills,
+                &mut backdrop.stones,
+                &mut backdrop.rock,
+            ])
+            .chain(&mut backdrop.plants)
+        {
+            drawn.lay(form);
+        }
+        self
+    }
+
+    /// Its surfaces' textures read from `library`, rather than the program's, as they arrive there, for pictures and
+    /// tests.
+    pub fn with_textures_from(self, library: &'static Library) -> Self {
+        Self {
+            textures: library,
+            ..self
         }
     }
 
@@ -1729,6 +1795,9 @@ impl Scenery for Farmyard {
     }
 
     fn cull(&mut self, queue: &wgpu::Queue, views: &Views<'_>) -> Tally {
+        // Its surfaces' textures, one a frame as they arrive, each drawn from its materials' next painting.
+        self.models
+            .poll_textures(&self.device, queue, self.textures);
         let Self {
             device,
             models,
@@ -1906,6 +1975,8 @@ impl Scenery for Farmyard {
         self.models.set_reveal(self.reveal);
     }
 }
+
+mod surfaces;
 
 #[cfg(test)]
 mod tests;

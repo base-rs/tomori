@@ -8,7 +8,8 @@ use crate::noise::{cells, fractal, hash, ridged, smoothstep, unit, value};
 /// A tiling surface the generator makes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Surface {
-    /// Packed earth, a farmyard's or a trail's: mottled, with fine grit, pebbles pressed into it and a few dry cracks.
+    /// Packed earth, a farmyard's or a trail's: softly mottled, with fine grit, a few pebbles pressed into it and rare,
+    /// faint dry cracks, calm enough not to speckle seen from a few metres away.
     Earth,
     /// Weathered rock: broad undulations, granular speckle, fissures and a little lichen.
     Stone,
@@ -33,8 +34,8 @@ impl Surface {
     /// a 1,024 texel tile.
     pub(crate) fn relief(self) -> f32 {
         match self {
-            Surface::Earth => 9.0,
-            Surface::Stone => 7.0,
+            Surface::Earth => 6.0,
+            Surface::Stone => 6.0,
             Surface::Bark => 11.0,
         }
     }
@@ -79,8 +80,8 @@ fn pebbles(u: f32, v: f32, cells_across: u32, fill: f32, seed: u32) -> (f32, f32
     (cover, dome * cover, unit(hash(near.id, 4, seed)))
 }
 
-/// Packed earth: brown, mottled darker and lighter over tens of centimetres, gritty, with a scatter of small grey-brown
-/// pebbles pressed into it and a few fine dry cracks.
+/// Packed earth: brown, mottled darker and lighter over tens of centimetres, a little gritty, with a sparse scatter of
+/// small pebbles of nearly its own colour pressed into it, and rare, faint dry cracks.
 fn earth(u: f32, v: f32, seed: u32) -> ([f32; 3], f32) {
     let soil = [0.26, 0.17, 0.10];
     let dark = [0.19, 0.125, 0.075];
@@ -89,15 +90,15 @@ fn earth(u: f32, v: f32, seed: u32) -> ([f32; 3], f32) {
     let dust = fractal(u, v, (7, 7), 3, 0.5, seed ^ 0x11);
     let grit =
         value(u, v, (256, 256), seed ^ 0x22) * 0.6 + value(u, v, (128, 128), seed ^ 0x33) * 0.4;
-    let mut color = mix(dark, soil, smoothstep(0.25, 0.65, mottle));
-    color = mix(color, dusty, smoothstep(0.55, 0.8, dust) * 0.5);
-    color = scale(color, 0.88 + 0.24 * grit);
-    let mut height = 0.35 * mottle + 0.12 * grit;
-    // Pebbles, larger and fewer, then small and a few more, a little paler and greyer than the earth.
-    for (cells_across, fill, lift, stone_seed) in [(30, 0.22, 0.55, 0x44), (72, 0.16, 0.3, 0x55)] {
+    let mut color = mix(dark, soil, smoothstep(0.15, 0.85, mottle));
+    color = mix(color, dusty, smoothstep(0.55, 0.85, dust) * 0.35);
+    color = scale(color, 0.95 + 0.1 * grit);
+    let mut height = 0.35 * mottle + 0.08 * grit;
+    // Pebbles, few, larger then smaller, a shade paler and greyer than the earth, more felt than seen.
+    for (cells_across, fill, lift, stone_seed) in [(24, 0.07, 0.4, 0x44), (60, 0.05, 0.2, 0x55)] {
         let (cover, dome, shade) = pebbles(u, v, cells_across, fill, seed ^ stone_seed);
-        let pebble = mix([0.25, 0.20, 0.15], [0.31, 0.26, 0.20], shade);
-        color = mix(color, pebble, cover * 0.85);
+        let pebble = mix([0.25, 0.20, 0.15], [0.29, 0.24, 0.18], shade);
+        color = mix(color, pebble, cover * 0.4);
         height += dome * lift;
     }
     // Dry cracks, thin and wandering, only where the earth is broken.
@@ -112,15 +113,15 @@ fn earth(u: f32, v: f32, seed: u32) -> ([f32; 3], f32) {
         seed ^ 0x66,
     );
     let edge = split.second - split.nearest;
-    let broken = smoothstep(0.55, 0.75, fractal(u, v, (3, 3), 2, 0.5, seed ^ 0x77));
-    let crack = smoothstep(0.025, 0.0, edge) * broken;
-    color = scale(color, 1.0 - 0.35 * crack);
-    height -= 0.25 * crack;
+    let broken = smoothstep(0.65, 0.85, fractal(u, v, (3, 3), 2, 0.5, seed ^ 0x77));
+    let crack = smoothstep(0.02, 0.0, edge) * broken;
+    color = scale(color, 1.0 - 0.12 * crack);
+    height -= 0.2 * crack;
     (color, height)
 }
 
-/// Weathered grey rock: broad undulations, granular light and dark speckle, thin jagged fissures darker and deeper, and
-/// soft patches of pale lichen.
+/// Weathered grey rock: broad undulations, fine granular light and dark speckle, thin jagged fissures felt more in its
+/// relief than seen in its colour, and soft patches of pale lichen.
 fn stone(u: f32, v: f32, seed: u32) -> ([f32; 3], f32) {
     let grey = [0.27, 0.27, 0.26];
     let warm = [0.30, 0.28, 0.25];
@@ -135,10 +136,10 @@ fn stone(u: f32, v: f32, seed: u32) -> ([f32; 3], f32) {
     // Grains of light and dark minerals.
     color = scale(
         color,
-        1.0 + 0.2 * smoothstep(0.75, 0.95, speckle) - 0.16 * smoothstep(0.3, 0.1, grain),
+        1.0 + 0.12 * smoothstep(0.75, 0.95, speckle) - 0.1 * smoothstep(0.3, 0.1, grain),
     );
-    let fissure = smoothstep(0.94, 0.99, ridged(u, v, (4, 4), 6, 0.6, seed ^ 0x404));
-    color = scale(color, 1.0 - 0.45 * fissure);
+    let fissure = smoothstep(0.95, 0.995, ridged(u, v, (4, 4), 6, 0.6, seed ^ 0x404));
+    color = scale(color, 1.0 - 0.14 * fissure);
     // Lichen, in a few soft patches, pale green-grey, a little raised.
     let lichen = smoothstep(0.6, 0.72, fractal(u, v, (6, 6), 5, 0.55, seed ^ 0x505))
         * smoothstep(0.35, 0.65, fractal(u, v, (24, 24), 3, 0.5, seed ^ 0x606));

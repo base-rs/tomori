@@ -127,12 +127,39 @@ fn the_census_of_the_farmyard_s_materials_keeps_each_tier_s_budget() {
             );
         }
         assert_eq!(census.overruns(), []);
-        // Its models' colours are their factors, read from no texture yet, so no tier reads any, and every tier draws
-        // them by the same few variants: stylised, opaque or cut out; the ferns' own pipeline; the plaques unlit.
+        // Low reads no texture, drawing every model by the same few variants: stylised, opaque or cut out; the ferns'
+        // own pipeline; the plaques unlit. High and Ultra read the earth's, the stone's and the bark's base colour and
+        // normal map, two reads a pixel, each by its own coordinates, a variant each.
         for tier in &census.tiers {
-            assert_eq!(tier.most_reads(), 0, "{}", tier.tier);
+            let textured = tier.tier != Tier::Low;
+            assert_eq!(
+                tier.most_reads(),
+                if textured { 2 } else { 0 },
+                "{}",
+                tier.tier
+            );
             assert!(tier.dropped.iter().all(|dropped| *dropped == 0));
-            assert_eq!(tier.variants, census.tiers[0].variants);
+            let by: Vec<_> = tier
+                .variants
+                .iter()
+                .filter(|(variant, _)| variant.maps.base_color && variant.maps.normal)
+                .map(|(variant, _)| variant.modes)
+                .collect();
+            assert_eq!(by.len(), if textured { 3 } else { 0 }, "{}", tier.tier);
+            assert_eq!(
+                (
+                    by.iter().filter(|modes| modes.top_down).count(),
+                    by.iter().filter(|modes| modes.face_plane).count(),
+                    by.iter().filter(|modes| modes.sets == 1).count(),
+                ),
+                if textured { (1, 1, 1) } else { (0, 0, 0) }
+            );
+            assert_eq!(
+                tier.variants.len(),
+                census.tiers[0].variants.len() + by.len(),
+                "{}",
+                tier.tier
+            );
         }
         let variants: Vec<_> = census.tiers[0]
             .variants

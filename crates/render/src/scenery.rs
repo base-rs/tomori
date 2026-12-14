@@ -158,6 +158,11 @@ impl Stage {
     pub fn world(&self) -> (&tomori_world::World, tomori_world::RootId) {
         (&self.world, self.root)
     }
+
+    /// Draw in `tier`, from the next cull, as a renderer told its tier does.
+    pub fn set_tier(&mut self, tier: tomori_world::Tier) {
+        self.world.set_tier(tier);
+    }
 }
 
 /// Scenery drawn natively in each eye's pass.
