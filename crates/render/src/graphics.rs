@@ -1976,6 +1976,7 @@ mod tests {
             [
                 "caption.wgsl",
                 "controllers.wgsl",
+                "model.wgsl",
                 "panel_image.wgsl",
                 "swarm.wgsl",
                 "ui_panel.wgsl",

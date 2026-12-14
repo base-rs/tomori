@@ -125,7 +125,7 @@ mod tests {
 
     #[test]
     fn a_skinned_instance_draws_its_joints_in_the_scene() {
-        let model = Arc::new(crate::pose::tests::arm());
+        let model = Arc::new(crate::testing::arm());
         let mut instance = Instance::new(model.clone());
         assert!(Arc::ptr_eq(instance.model(), &model));
         instance.transform = Mat4::from_translation(Vec3::Z);

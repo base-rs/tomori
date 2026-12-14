@@ -8,6 +8,7 @@ use std::sync::Arc;
 use glam::{Quat, Vec2};
 
 use super::*;
+use crate::testing::cuboid;
 use crate::{Instance, Material, Mesh, Node, Pose, Transform};
 
 /// An eye's view and projection, as the headset makes them: an asymmetric frustum of tangents `(left, right, down, up)`,
@@ -271,7 +272,7 @@ fn a_frustum_carried_into_other_coordinates_holds_what_it_held_there() {
 
 /// A skinned arm, as `pose`'s tests make it, placed at `transform`.
 fn arm_at(transform: Mat4, time: f32) -> (Arc<Model>, Draw) {
-    let model = Arc::new(crate::pose::tests::arm());
+    let model = Arc::new(crate::testing::arm());
     let mut instance = Instance::new(model.clone());
     instance.transform = transform;
     instance.set_pose(Pose::sampled(&model, 0, time));
@@ -375,45 +376,6 @@ fn only_a_material_that_is_cut_out_has_holes_to_see_through() {
     assert!(opaque(&model, None));
     assert!(opaque(&model, Some(0)));
     assert!(!opaque(&model, Some(1)));
-}
-
-/// A box from `low` to `high`, its six faces each of two triangles wound counterclockwise seen from outside, with
-/// shared corners, or, `faceted`, a corner of its own for each face.
-pub(crate) fn cuboid(low: Vec3, high: Vec3, faceted: bool) -> Primitive {
-    let corner = |index: usize| {
-        Vec3::new(
-            if index & 1 == 0 { low.x } else { high.x },
-            if index & 2 == 0 { low.y } else { high.y },
-            if index & 4 == 0 { low.z } else { high.z },
-        )
-    };
-    // Each face's corners, counterclockwise from outside.
-    let faces = [
-        [0, 2, 3, 1], // −Z
-        [4, 5, 7, 6], // +Z
-        [0, 4, 6, 2], // −X
-        [1, 3, 7, 5], // +X
-        [0, 1, 5, 4], // −Y
-        [2, 6, 7, 3], // +Y
-    ];
-    let mut positions = Vec::new();
-    let mut indices = Vec::new();
-    for face in faces {
-        let corners: [u32; 4] = if faceted {
-            let start = positions.len() as u32;
-            positions.extend(face.map(corner));
-            [start, start + 1, start + 2, start + 3]
-        } else {
-            face.map(|index| index as u32)
-        };
-        indices.extend([
-            corners[0], corners[1], corners[2], corners[0], corners[2], corners[3],
-        ]);
-    }
-    if !faceted {
-        positions = (0..8).map(corner).collect();
-    }
-    Primitive::new(positions, Vec::new(), indices)
 }
 
 /// `primitive` with `other`'s triangles after its own.

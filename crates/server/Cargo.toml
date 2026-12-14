@@ -94,7 +94,7 @@ async-channel = "2"
 tomori-backend = { version = "0.2.0", path = "../backend" }
 tomori-environment = { version = "0.2.0", path = "../environment" }
 # Environments' assets, by digest, read from the program's asset library to serve. See `design/content.md`.
-tomori-assets = { version = "0.2.0", path = "../assets", default-features = false }
+tomori-assets = { version = "0.2.0", path = "../assets" }
 tomori-backend-opencode = { version = "0.2.0", path = "../backend-opencode", optional = true }
 base-http = "0.4.0"
 base-http-client = { version = "0.4.0", features = ["rustls"] }

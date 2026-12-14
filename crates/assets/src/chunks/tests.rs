@@ -12,7 +12,7 @@ use super::*;
 use crate::Mesh;
 use crate::Node;
 use crate::Transform;
-use crate::bounds::tests::cuboid;
+use crate::testing::cuboid;
 
 /// A rolling ground `across` by `deep` quads, each `step` across, from the origin, each quad with corners of its own,
 /// its own normal, colour, two sets of texture coordinates, tangent and layer weights, as a faceted scenery's ground is
@@ -272,7 +272,7 @@ fn what_fits_in_a_chunk_is_skinned_or_has_no_size_is_kept_whole() {
         assert_eq!(ground(40, 40, 1.0).chunks(size).len(), 1, "{size}");
     }
     // Skinned, it is kept whole, as where it is drawn is its joints'.
-    let arm = crate::pose::tests::arm();
+    let arm = crate::testing::arm();
     let skinned = &arm.meshes[0].primitives[0];
     assert_eq!(skinned.chunks(0.5), vec![skinned.clone()]);
     // A strip 20 m long and 2 m deep is cut along its length alone, into three cells of 6.7 m, each chunk as deep as
@@ -304,7 +304,7 @@ fn what_fits_in_a_chunk_is_skinned_or_has_no_size_is_kept_whole() {
 #[test]
 fn a_model_s_meshes_are_chunked_but_those_a_skinned_node_carries() {
     // The arm's skinned node carries a ground of its own, and a node without a skin a ground too.
-    let mut model = crate::pose::tests::arm();
+    let mut model = crate::testing::arm();
     model.meshes[0].primitives = vec![ground(40, 40, 1.0)];
     model.meshes.push(Mesh::new(
         "ground",

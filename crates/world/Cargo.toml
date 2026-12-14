@@ -12,5 +12,5 @@ categories = ["rendering", "game-development"]
 
 [dependencies]
 glam = "0.33"
-# Boxes and frustums, without drawing models on the GPU.
-tomori-assets = { version = "0.2.0", path = "../assets", default-features = false }
+# Boxes and frustums.
+tomori-assets = { version = "0.2.0", path = "../assets" }

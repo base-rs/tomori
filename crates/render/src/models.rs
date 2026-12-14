@@ -6,7 +6,7 @@
 //! joint matrices, which a storage buffer holds, or placed by its node's matrix, lit by the scenery's [`Lighting`].
 //!
 //! Once a frame, [`Renderer::cull`] keeps only the instances of each primitive that the eyes' frustum may see, and a
-//! closed primitive, [`Primitive::closed`](crate::Primitive::closed), is drawn without its back faces; and
+//! closed primitive, [`Primitive::closed`](tomori_assets::Primitive::closed), is drawn without its back faces; and
 //! [`Renderer::light`] lists the few lamps that light each piece, as a render world assigns them, which its pixels then
 //! add up, rather than every lamp. See `design/rendering.md`.
 use std::ops::Range;
@@ -15,8 +15,8 @@ use bytemuck::{Pod, Zeroable};
 use glam::{Mat4, Vec3, Vec4};
 use wgpu::util::DeviceExt;
 
-use crate::bounds::{self, Aabb, Extent, Frustum, Tally};
-use crate::{INFLUENCES, Instance, Material, Model, Texture};
+use tomori_assets::bounds::{self, Aabb, Extent, Frustum, Tally};
+use tomori_assets::{INFLUENCES, Instance, Material, Model, Texture};
 
 /// The most lamps a scenery's [`Lighting`] holds.
 pub const LAMPS: usize = 64;
@@ -126,7 +126,7 @@ impl Lighting {
     }
 }
 
-impl From<&Lighting> for crate::haze::Haze {
+impl From<&Lighting> for tomori_assets::haze::Haze {
     /// The haze `lighting` lights its models with, which the rest of the scene is hazed by too.
     fn from(lighting: &Lighting) -> Self {
         Self::new(lighting.haze, lighting.haze_density)
@@ -193,7 +193,7 @@ impl From<&Lighting> for LightingUniform {
             sun: lighting.sun.extend(0.0).to_array(),
             sky: lighting.sky.extend(0.0).to_array(),
             ground: lighting.ground.extend(0.0).to_array(),
-            haze: crate::haze::Haze::from(lighting).to_array(),
+            haze: tomori_assets::haze::Haze::from(lighting).to_array(),
             lamps,
             count: [lighting.lamps.len().min(LAMPS) as u32, 0, 0, 0],
         }
@@ -397,7 +397,7 @@ fn storage_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
 
 /// `texture`'s mipmaps, from its own size down to one texel, each averaging up to four texels of the last in linear
 /// light, so that a distant model does not shimmer.
-pub(crate) fn mipmaps(texture: &Texture) -> Vec<(u32, u32, Vec<u8>)> {
+fn mipmaps(texture: &Texture) -> Vec<(u32, u32, Vec<u8>)> {
     let to_linear = |value: u8| (f32::from(value) / 255.0).powf(2.2);
     let mut levels = vec![(texture.width, texture.height, texture.pixels.clone())];
     let mut level: Vec<f32> = texture
@@ -566,7 +566,7 @@ impl Renderer {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("model.wgsl"),
             source: wgpu::ShaderSource::Wgsl(
-                crate::haze::shader(include_str!("model.wgsl")).into(),
+                tomori_assets::haze::shader(include_str!("model.wgsl")).into(),
             ),
         });
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -625,15 +625,7 @@ impl Renderer {
                 cache: None,
             })
         };
-        let white = upload_texture(
-            device,
-            queue,
-            &Texture {
-                width: 1,
-                height: 1,
-                pixels: vec![255; 4],
-            },
-        );
+        let white = upload_texture(device, queue, &Texture::new(1, 1, vec![255; 4]));
         Self {
             pipeline: pipeline("model_fragment", None),
             closed: pipeline("model_fragment", Some(wgpu::Face::Back)),

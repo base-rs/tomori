@@ -24,8 +24,8 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # The upper terrace's floor, triangulated evenly within its outline.
 spade = "2.15"
-# Its models, built in code and loaded, and the chickens' animator, without drawing them.
-tomori-assets = { version = "0.2.0", path = "../assets", default-features = false }
+# Its models, built in code and loaded, and the chickens' animator.
+tomori-assets = { version = "0.2.0", path = "../assets" }
 tomori-environment = { version = "0.2.0", path = "../environment" }
 # The beach's stones, their shapes and messages, and with `side`, their simulation.
 tomori-physics = { version = "0.2.0", path = "../physics", default-features = false }
