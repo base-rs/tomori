@@ -685,6 +685,14 @@ mod tests {
         assert_eq!(size(Kind::Menu(crate::hand_menu::MenuKind::Button)), 0.009);
         assert_eq!(attention_label(Attention::Unknown), "needs attention");
     }
+
+    #[test]
+    fn attention_is_marked_amber_for_input_red_for_a_problem_and_a_soft_white_otherwise() {
+        assert_eq!(attention_colour(Attention::Input), [1.0, 0.7, 0.15]);
+        assert_eq!(attention_colour(Attention::Problem), [1.0, 0.25, 0.2]);
+        assert_eq!(attention_colour(Attention::Reply), [0.9, 0.93, 1.0]);
+        assert_eq!(attention_colour(Attention::Unknown), [0.9, 0.93, 1.0]);
+    }
     use crate::pointing::{Pointer, Ray};
 
     fn item(key: Key, kind: Kind, label: &str) -> Item {

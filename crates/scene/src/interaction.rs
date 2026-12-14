@@ -198,6 +198,33 @@ mod tests {
     use super::*;
 
     #[test]
+    fn every_mode_shows_in_a_colour_of_its_own() {
+        let modes = [
+            Mode::Neutral,
+            Mode::Unknown,
+            Mode::Working,
+            Mode::Preparing,
+            Mode::Speaking,
+            Mode::Ready,
+            Mode::Waiting,
+            Mode::Listening,
+            Mode::Transcribing,
+            Mode::Unavailable,
+        ];
+        let colors = modes.map(|mode| {
+            Visual {
+                mode,
+                ..Default::default()
+            }
+            .color()
+        });
+        for (index, color) in colors.iter().enumerate() {
+            assert!(!colors[..index].contains(color), "{:?}", modes[index]);
+        }
+        assert_eq!(colors[0], [0.3, 0.75, 1.0]);
+    }
+
+    #[test]
     fn transcribing_and_an_unavailable_session_show_as_such() {
         let mut signals = Signals::default();
         let busy = Inputs {
