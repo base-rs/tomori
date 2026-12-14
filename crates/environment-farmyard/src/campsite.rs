@@ -1210,12 +1210,7 @@ fn build(shapes: &mut Shapes, embers: &mut Shapes) {
     // The clearing, beneath the trail's track where it meets it, and above the ground as drawn where it rises.
     let edge = clearing();
     let middle = Vec3::new(FIRE.x, lift, FIRE.z);
-    shapes.material(EARTH, |shapes| {
-        for index in 0..edge.len() {
-            let corners = [middle, edge[index], edge[(index + 1) % edge.len()]];
-            facing(shapes, &corners, Vec3::Y, colors::CLEARING);
-        }
-    });
+    shapes.material(EARTH, |shapes| shapes.fan(middle, &edge, colors::CLEARING));
     shapes.disc(
         Vec3::new(FIRE.x, lift + 0.004, FIRE.z),
         PIT - 0.04,

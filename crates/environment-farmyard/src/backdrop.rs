@@ -556,7 +556,8 @@ fn foothills(shapes: &mut Shapes) {
                 quad.y < TERRACE_GROUND - 0.06 || upper < layout::UPPER_POOL_RADIUS + 0.25
             };
             let shade = 0.92 + scatter((cell * 64 + part) as u32 + 19_000) * 0.16;
-            let color = if normal.y.abs() < 0.6 {
+            let cliff = normal.y.abs() < 0.6;
+            let color = if cliff {
                 colors::ROCK
             } else if stream {
                 colors::SHINGLE * shade
@@ -570,9 +571,13 @@ fn foothills(shapes: &mut Shapes) {
                 colors::BUSH
             };
             let (within, beyond) = crate::shapes::cut(corners, &beach);
-            for part in beyond {
-                facing(shapes, &part, Vec3::Y, color);
-            }
+            // Cliffs of stone, laid on each face's plane at their own scale.
+            let material = if cliff { props::CLIFF } else { PLAIN };
+            shapes.material(material, |shapes| {
+                for part in beyond {
+                    facing(shapes, &part, Vec3::Y, color);
+                }
+            });
             if let Some(part) = within {
                 facing(shapes, &part, Vec3::Y, crate::beach::shingle(index as u32));
             }

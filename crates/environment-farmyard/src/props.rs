@@ -49,13 +49,14 @@ pub mod evening {
 pub const PLAIN: usize = 0;
 /// The material of a lantern's glass, which glows.
 pub const GLASS: usize = 1;
-/// The materials of packed earth, of rock and of bark, white as [`PLAIN`] is, each named for the texture a client lays
-/// on its faces where it has it (see [`crate::textures`]).
+/// The materials of packed earth, of rock, of bark and of the foothills' cliffs, white as [`PLAIN`] is, each named for
+/// the texture a client lays on its faces where it has it (see [`crate::textures`]).
 pub const EARTH: usize = 2;
 pub const STONE: usize = 3;
 pub const BARK: usize = 4;
+pub const CLIFF: usize = 5;
 
-/// The materials of the farmyard's models: [`PLAIN`], [`GLASS`], [`EARTH`], [`STONE`] and [`BARK`].
+/// The materials of the farmyard's models: [`PLAIN`], [`GLASS`], [`EARTH`], [`STONE`], [`BARK`] and [`CLIFF`].
 pub fn materials() -> Vec<Material> {
     vec![
         Material::new("plain", Vec4::ONE),
@@ -63,6 +64,7 @@ pub fn materials() -> Vec<Material> {
         Material::new("earth", Vec4::ONE),
         Material::new("stone", Vec4::ONE),
         Material::new("bark", Vec4::ONE),
+        Material::new("cliff", Vec4::ONE),
     ]
 }
 

@@ -462,9 +462,9 @@ impl Drawn {
     /// form `form` a device samples, if it samples one, before it is submitted.
     fn lay(&mut self, form: Option<Compression>) {
         for (material, name) in self.materials.iter_mut().zip(&self.names) {
-            let surface = name.as_deref().and_then(textures::Surface::named);
-            if let Some((surface, form)) = surface.zip(form) {
-                *material = surfaces::laid(material.clone(), surface, form);
+            let surface = name.as_deref().and_then(textures::laid_as);
+            if let Some(((surface, metres), form)) = surface.zip(form) {
+                *material = surfaces::laid(material.clone(), surface, metres, form);
             }
         }
     }

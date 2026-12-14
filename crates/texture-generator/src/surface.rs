@@ -13,7 +13,7 @@ pub enum Surface {
     Earth,
     /// Weathered rock: broad undulations, granular speckle, fissures and a little lichen.
     Stone,
-    /// A tree's bark: plates split by long grooves running up the trunk, and fibres along them.
+    /// A tree's bark: fine, long fissures running up the trunk, narrow ridges between them and fibres along them.
     Bark,
 }
 
@@ -36,7 +36,7 @@ impl Surface {
         match self {
             Surface::Earth => 6.0,
             Surface::Stone => 6.0,
-            Surface::Bark => 11.0,
+            Surface::Bark => 7.0,
         }
     }
 
@@ -148,31 +148,41 @@ fn stone(u: f32, v: f32, seed: u32) -> ([f32; 3], f32) {
     (color, height)
 }
 
-/// Bark: long furrows running up the trunk, `v` being up, wandering a little, dark and deep, between ridges whose tops
-/// are paler and greyer, with fine fibres along them.
+/// Bark: fine, long fissures running up the trunk, `v` being up, a few centimetres apart and wandering a little, a
+/// little darker and deeper than the narrow ridges between them, which split now and then, with fibres along them and
+/// faint streaks of weathering, calm enough that a trunk reads as its colour from a few metres away.
 fn bark(u: f32, v: f32, seed: u32) -> ([f32; 3], f32) {
     let brown = [0.15, 0.10, 0.07];
-    let furrow_color = [0.07, 0.045, 0.035];
-    let weathered = [0.20, 0.165, 0.135];
-    // Furrows where noise across the trunk, hardly changing up it, crosses its middle, wandering sideways as it climbs.
-    let wander = fractal(u, v, (3, 6), 3, 0.5, seed ^ 0x111) - 0.5;
-    let ridges = ridged(u + 0.05 * wander, v, (10, 2), 3, 0.45, seed);
-    let furrow = smoothstep(0.78, 0.97, ridges);
-    // The ridges between them split now and then across.
-    let plates = cells(u, v, (10, 3), seed ^ 0x222);
-    let split = smoothstep(0.06, 0.0, plates.second - plates.nearest)
-        * smoothstep(0.55, 0.75, value(u, v, (12, 12), seed ^ 0x333));
+    let fissure_color = [0.095, 0.064, 0.047];
+    let weathered = [0.185, 0.15, 0.12];
+    // Fissures where noise across the trunk, hardly changing up it, crosses its middle, wandering sideways as it climbs.
+    let wander = fractal(u, v, (5, 3), 3, 0.5, seed ^ 0x111) - 0.5;
+    let ridges = ridged(u + 0.035 * wander, v, (26, 1), 3, 0.45, seed);
+    // Each deep in places and shallow in others, along it.
+    let depth = 0.45 + 0.55 * smoothstep(0.25, 0.7, value(u, v, (20, 5), seed ^ 0x777));
+    let fissure = smoothstep(0.84, 0.98, ridges) * depth;
+    // Finer cracks between them, shorter and fainter.
+    let cracks = smoothstep(
+        0.9,
+        0.99,
+        ridged(u + 0.015 * wander, v, (60, 3), 2, 0.4, seed ^ 0x222),
+    ) * smoothstep(0.45, 0.7, value(u, v, (16, 6), seed ^ 0x333));
     let fibres =
-        value(u, v, (180, 6), seed ^ 0x444) * 0.6 + value(u, v, (90, 4), seed ^ 0x555) * 0.4;
-    let shade = fractal(u, v, (4, 2), 4, 0.5, seed ^ 0x666);
+        value(u, v, (240, 6), seed ^ 0x444) * 0.6 + value(u, v, (120, 3), seed ^ 0x555) * 0.4;
+    // Weathering in long streaks, not patches.
+    let streaks = fractal(u, v, (12, 1), 3, 0.5, seed ^ 0x666);
     let mut color = mix(
         brown,
         weathered,
-        smoothstep(0.3, 0.8, shade) * 0.6 * (1.0 - furrow),
+        smoothstep(0.35, 0.75, streaks) * 0.45 * (1.0 - fissure),
     );
-    color = scale(color, 0.86 + 0.28 * fibres);
-    color = mix(color, furrow_color, (furrow + split * 0.6).min(1.0) * 0.85);
-    let height = 0.75 * (1.0 - furrow) - 0.25 * split + 0.12 * fibres + 0.13 * shade;
+    color = scale(color, 0.93 + 0.14 * fibres);
+    color = mix(
+        color,
+        fissure_color,
+        (fissure + cracks * 0.5).min(1.0) * 0.6,
+    );
+    let height = 0.6 * (1.0 - fissure) - 0.2 * cracks + 0.1 * fibres + 0.06 * streaks;
     (color, height)
 }
 

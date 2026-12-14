@@ -53,7 +53,7 @@ fn a_recipe_makes_the_same_bytes_every_time_and_another_seed_others() {
         [
             0x8b78_9582_6e78_660e,
             0x8c9a_e856_b5fe_7241,
-            0xdd77_4ffb_30cd_750b
+            0xb01a_53cf_13df_afb6
         ],
         "{pinned:x?}"
     );

@@ -23,8 +23,8 @@ use tomori_render::world::material::{
 /// How strongly each surface's normal map bends its faces' normals.
 const RELIEF: f32 = 1.0;
 
-/// The coordinates `surface` is read by, and how its tiles vary from piece to piece.
-fn coordinates(surface: &Surface) -> (Coordinates, Variation) {
+/// The coordinates `surface` is read by, a tile `metres` across, and how its tiles vary from piece to piece.
+fn coordinates(surface: &Surface, metres: f32) -> (Coordinates, Variation) {
     match surface.name {
         "earth" => (Coordinates::TopDown, Variation::default()),
         "stone" => (
@@ -39,7 +39,7 @@ fn coordinates(surface: &Surface) -> (Coordinates, Variation) {
             Coordinates::Set {
                 set: 0,
                 transform: TextureTransform {
-                    scale: Vec2::splat(1.0 / surface.metres),
+                    scale: Vec2::splat(1.0 / metres),
                     ..TextureTransform::default()
                 },
             },
@@ -66,10 +66,15 @@ pub(super) fn reciprocal(mean: f32) -> f32 {
 }
 
 /// `material`, of `surface`, its textures in the compressed form `form`: its base colour and normal map read by the
-/// surface's coordinates, a tile of its metres, its base colour's factor taking its mean to white, its other parts as
+/// surface's coordinates, a tile `metres` across, its base colour's factor taking its mean to white, its other parts as
 /// they were.
-pub(super) fn laid(mut material: Material, surface: &Surface, form: Compression) -> Material {
-    let (coordinates, variation) = coordinates(surface);
+pub(super) fn laid(
+    mut material: Material,
+    surface: &Surface,
+    metres: f32,
+    form: Compression,
+) -> Material {
+    let (coordinates, variation) = coordinates(surface, metres);
     let digest = |map| {
         surface
             .asset(map, form.name())
@@ -80,7 +85,7 @@ pub(super) fn laid(mut material: Material, surface: &Surface, form: Compression)
     let color = Input::Texture(TextureInput {
         texture: TextureReference::new(digest(textures::Map::Colour), mean.extend(1.0)),
         coordinates,
-        scale: surface.metres,
+        scale: metres,
         variation,
         factor: mean.map(reciprocal).extend(1.0),
     });
@@ -90,7 +95,7 @@ pub(super) fn laid(mut material: Material, surface: &Surface, form: Compression)
             Vec4::new(0.5, 0.5, 1.0, 1.0),
         ),
         coordinates,
-        scale: surface.metres,
+        scale: metres,
         variation,
         factor: RELIEF,
     });
@@ -127,7 +132,7 @@ mod tests {
     {
         let plain = Material::new(Shading::Stylised);
         for surface in &textures::SURFACES {
-            let laid = laid(plain.clone(), surface, Compression::Astc);
+            let laid = laid(plain.clone(), surface, surface.metres, Compression::Astc);
             let layer = laid.layer();
             let color = layer.base_color.read().expect("a textured base colour");
             let normal = layer.normal.read().expect("a textured normal map");
@@ -143,10 +148,28 @@ mod tests {
             assert_eq!(laid.features(Tier::High).reads, 2);
             assert_eq!(laid.features(Tier::Low).reads, 0);
         }
-        let by = |name: &str| coordinates(Surface::named(name).unwrap());
+        let by = |name: &str| {
+            let (surface, metres) = textures::laid_as(name).unwrap();
+            coordinates(surface, metres)
+        };
         assert_eq!(by("earth").0, Coordinates::TopDown);
         assert_eq!(by("stone").0, Coordinates::FacePlane);
         assert!(by("stone").1.turn && by("stone").1.shift);
+        // The cliffs as stone, on each face's plane, a larger tile.
+        assert_eq!(by("cliff"), by("stone"));
+        let cliff = laid(
+            plain.clone(),
+            &textures::SURFACES[1],
+            textures::CLIFF_METRES,
+            Compression::Bc7,
+        );
+        let cliff = cliff.layer().base_color.read().unwrap();
+        assert_eq!(cliff.scale, textures::CLIFF_METRES);
+        let stone = textures::SURFACES[1].asset(textures::Map::Colour, "bc7");
+        assert_eq!(
+            Some(cliff.texture.digest),
+            stone.map(|stone| stone.digest())
+        );
         assert!(matches!(by("bark").0, Coordinates::Set { set: 0, .. }));
         // Each texture expected in the form a device samples, base colours and normal maps.
         let expected: Vec<(Map, AssetRef)> = expected(Compression::Astc).collect();

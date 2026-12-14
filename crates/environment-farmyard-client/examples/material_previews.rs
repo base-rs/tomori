@@ -3,8 +3,9 @@
 
 //! Pictures of the farmyard's surfaces for review: the arrival, the trail's third station, the campsite, the upper
 //! terrace and the waterfall rock, each through a Quest 3's left eye at a little over half its size, and close-ups of the
-//! yard's earth, the waterfall rock and a podocarp's trunk, drawn in the tier `TOMORI_TIER` names, High by default, with
-//! its clock held still. Run on a desktop GPU, not on CI's lavapipe, with what each picture's path starts with and,
+//! yard's earth, the waterfall rock, the campsite's clearing by the fire and a podocarp's trunk, drawn in the tier
+//! `TOMORI_TIER` names, High by default, with its clock held still; only those `TOMORI_PREVIEWS` names, separated by
+//! commas, if it names any. Run on a desktop GPU, not on CI's lavapipe, with what each picture's path starts with and,
 //! optionally, what its name is followed by; each picture is written as the two about its name, then `.png`.
 //!
 //! ```sh
@@ -81,10 +82,12 @@ fn viewpoints() -> Vec<(&'static str, Vec3, f32)> {
 }
 
 /// The close-ups, each its name, where the eye is and what it looks at: the yard's earth before the arrival, looking
-/// down; the waterfall rock; and the podocarp with the most room before it towards the yard.
+/// down; the waterfall rock; the campsite's clearing beside the fire; and the podocarp with the most room before it
+/// towards the yard.
 fn close_ups() -> Vec<(&'static str, Vec3, Vec3)> {
     let arrival = Vec3::new(layout::ARRIVAL.x, 0.0, layout::ARRIVAL.z);
     let rock = layout::WATERFALL_ROCK;
+    let fire = campsite::FIRE;
     let plants = backdrop::plants();
     let (trunk, target) = plants
         .iter()
@@ -109,6 +112,11 @@ fn close_ups() -> Vec<(&'static str, Vec3, Vec3)> {
             arrival + Vec3::new(0.0, 0.0, -0.3),
         ),
         ("close-rock", rock + Vec3::new(1.6, 0.9, 1.4), rock),
+        (
+            "close-fire",
+            fire + Vec3::new(1.5, 1.3, 1.2),
+            fire + Vec3::new(0.2, 0.0, 0.1),
+        ),
         ("close-trunk", trunk, target),
     ]
 }
@@ -161,6 +169,9 @@ fn main() {
         }));
         let mut view = renderer(VIEW);
         let mut close = renderer(CLOSE);
+        // Only those `TOMORI_PREVIEWS` names, if it names any.
+        let only = std::env::var("TOMORI_PREVIEWS").unwrap_or_default();
+        pictures.retain(|(name, ..)| only.is_empty() || only.split(',').any(|only| only == *name));
         for (name, size, clip) in pictures {
             let renderer = if size == VIEW { &mut view } else { &mut close };
             // A few frames, so that its textures, which arrive one a frame, have.

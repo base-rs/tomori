@@ -7,7 +7,8 @@
 //! texture array, in ASTC, which the Quest samples, and in BC7, which desktops do, as KTX2 with every mip level. Each is
 //! named here by the digest of its bytes, so that a client looks for exactly what its server serves, and the materials
 //! of the farmyard's models of the same names, [`crate::props::EARTH`], [`crate::props::STONE`] and
-//! [`crate::props::BARK`], read them by their own coordinates where a client's tier samples them. The server generates
+//! [`crate::props::BARK`], and the foothills' cliffs, [`crate::props::CLIFF`], with stone's ([`laid_as`]), read them by
+//! their own coordinates where a client's tier samples them. The server generates
 //! them, with the `side` feature, as it first reads them, [`bundle`]. See `design/farmyard.md` and
 //! `design/rendering.md`.
 use tomori_assets::{AssetRef, Digest};
@@ -78,15 +79,28 @@ pub const SURFACES: [Surface; 3] = [
         size: 1024,
         seed: 3,
         metres: 1.0,
-        flat: [0.13853557, 0.09594615, 0.07041631],
+        flat: [0.14997306, 0.10365735, 0.07478139],
         digests: [
-            "5a252e8312218041d7f1cfb1caf5e54e085b6b93dd09135057bf38c42202f040",
-            "741a2368d20ea65c7ab6a72223252429e1d9da073827fb7ad91863dabbf94491",
-            "a9d0d7997ec795fa59c36bfd5b0058612b1e9ddfefacdda5be5d8bbaf2acb7a6",
-            "c3770317c5d600e3643d1a461cae2c27a460a73117ac53a8ba26d9e346b99bb8",
+            "282c35caa40ce085554cd35f62e303db9f961f8d0ffa1a513d963de377735e39",
+            "9e8d704d9acdd60bce622d6cbb7b0470430dd9910feba260c9a50a2270899c6a",
+            "f437366c107f699d154d0fd1e328dfbd6765ab0a5b928349585f4ca985a6c35e",
+            "976a6e1363b1bff32a8f55b18a4a71389f68eeba357a546f0cca820527f2058c",
         ],
     },
 ];
+
+/// How many metres a tile of stone is across on the foothills' cliffs, [`crate::props::CLIFF`], faces many metres
+/// high seen from across a pool, where stone's own 1.5 m would repeat as a fine, even grain.
+pub const CLIFF_METRES: f32 = 4.0;
+
+/// The surface the material named `name` is laid with, if any, and how many metres its tile is across on its faces:
+/// each surface's own material at its own, and the cliffs', `cliff`, with stone's at [`CLIFF_METRES`].
+pub fn laid_as(name: &str) -> Option<(&'static Surface, f32)> {
+    match name {
+        "cliff" => Some((&SURFACES[1], CLIFF_METRES)),
+        _ => Surface::named(name).map(|surface| (surface, surface.metres)),
+    }
+}
 
 impl Surface {
     /// The surface for the material named `name`, if it has one.
@@ -226,6 +240,9 @@ mod tests {
             Some(1.5)
         );
         assert_eq!(Surface::named("plain"), None);
+        assert_eq!(laid_as("stone"), Some((&SURFACES[1], 1.5)));
+        assert_eq!(laid_as("cliff"), Some((&SURFACES[1], CLIFF_METRES)));
+        assert_eq!(laid_as("plain"), None);
         assert_eq!(SURFACES[0].asset(Map::Colour, "etc2"), None);
         // Each a material of the farmyard's models, of the same name, and of one size, as a texture array's are.
         let materials = crate::props::materials();

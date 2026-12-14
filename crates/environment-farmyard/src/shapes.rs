@@ -298,6 +298,32 @@ impl Shapes {
         self.polygon(&corners, color);
     }
 
+    /// A surface fanned from `middle` to the closed ring `edge`, facing up, drawn as one face though its triangles tilt
+    /// each a little its own way, as a clearing over uneven ground does: of one colour and of one normal, their mean, so
+    /// that a lamp near it does not light each wedge differently and its seams do not show as spokes.
+    pub fn fan(&mut self, middle: Vec3, edge: &[Vec3], color: Vec3) {
+        let triangles: Vec<[Vec3; 3]> = (0..edge.len())
+            .map(|index| {
+                let (from, to) = (edge[index], edge[(index + 1) % edge.len()]);
+                if (from - middle).cross(to - middle).y < 0.0 {
+                    [middle, to, from]
+                } else {
+                    [middle, from, to]
+                }
+            })
+            .collect();
+        let normal = triangles
+            .iter()
+            .map(|[a, b, c]| (*b - *a).cross(*c - *a))
+            .sum::<Vec3>()
+            .normalize_or_zero();
+        let color = varied(color, self.faces, 0.06);
+        self.faces += 1;
+        for triangle in &triangles {
+            self.face(triangle, normal, color);
+        }
+    }
+
     /// A prism: the flat convex polygon `profile`, in order, carried `across`, with both its ends and its sides.
     pub fn prism(&mut self, profile: &[Vec3], across: Vec3, color: Vec3) {
         let mut profile = profile.to_vec();
@@ -727,6 +753,37 @@ mod tests {
                 .all(|color| (color.x - 1.0).abs() < 0.15 && color.w == 1.0)
         );
         assert!(primitive.colors.windows(2).any(|pair| pair[0] != pair[1]));
+    }
+
+    #[test]
+    fn a_fan_over_uneven_ground_is_one_face_of_one_normal_and_colour_facing_up() {
+        let mut shapes = Shapes::new();
+        // A ring rising to one side, wound so that each triangle from the middle faces down until it is turned over.
+        let edge: Vec<Vec3> = (0..8)
+            .map(|step| {
+                let turn = step as f32 / 8.0 * std::f32::consts::TAU;
+                Vec3::new(turn.cos() * 2.0, 0.1 + turn.cos() * 0.2, turn.sin() * 2.0)
+            })
+            .collect();
+        let (from, to) = (edge[0], edge[1]);
+        assert!(from.cross(to).y < 0.0);
+        shapes.fan(Vec3::ZERO, &edge, Vec3::ONE);
+        let primitive = shapes.primitive(0);
+        assert_eq!(primitive.indices.len(), 8 * 3);
+        let normal = primitive.normals[0];
+        assert!(primitive.normals.iter().all(|each| *each == normal));
+        assert!(
+            primitive
+                .colors
+                .iter()
+                .all(|each| *each == primitive.colors[0])
+        );
+        // Up, leaning away from the side that rises, as the ring does on average.
+        assert!(normal.y > 0.99 && normal.x < 0.0);
+        for triangle in primitive.indices.chunks(3) {
+            let [a, b, c] = [0, 1, 2].map(|corner| primitive.positions[triangle[corner] as usize]);
+            assert!((b - a).cross(c - a).y > 0.0);
+        }
     }
 
     #[test]
