@@ -321,12 +321,22 @@ fn its_stones_ferns_flat_rock_and_cairn_stand_on_its_floor_and_are_kept_clear_of
     assert!((down.foot.y + down.height - cairn_top() - 0.05).abs() < 1e-5);
     assert!(cairn_top() - TERRACE > 0.5);
     // Drawn as one model, its floor, sides, flat rock and cairn, in 414 triangles, none of them facing down, so that
-    // the flat rock's and the cairn's tops are lit from above.
+    // the flat rock's and the cairn's tops are lit from above; its floor of the ground's layers, each corner weighed.
     let model = model();
-    let primitive = &model.meshes[0].primitives[0];
-    let triangles: usize = primitive.indices.len() / 3;
+    let primitives = &model.meshes[0].primitives;
+    let triangles: usize = primitives
+        .iter()
+        .map(|primitive| primitive.indices.len() / 3)
+        .sum();
     assert_eq!(triangles, 414, "the count the documentation gives");
-    assert!(primitive.normals.iter().all(|normal| normal.y > -0.01));
+    for primitive in primitives {
+        assert!(primitive.normals.iter().all(|normal| normal.y > -0.01));
+    }
+    assert_eq!(primitives[1].material, Some(crate::props::GROUND));
+    assert_eq!(
+        primitives[1].layer_weights[0].len(),
+        primitives[1].positions.len()
+    );
 }
 
 #[test]

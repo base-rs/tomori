@@ -187,11 +187,14 @@ pub fn faces() -> Vec<[Vec2; 3]> {
         .collect()
 }
 
+/// How worn the floor is about `point`, on the ground: above 1 where its moss is worn away to stone.
+pub fn worn(point: Vec2) -> f32 {
+    (point.x * 1.3 + point.y * 0.7).sin() + (point.y * 1.1 - point.x * 0.8 + 1.9).sin() * 0.8
+}
+
 /// The shade of the floor about `point`, on the ground: moss, but in patches of stone where its moss is worn away.
 fn shade(point: Vec2) -> Vec3 {
-    let wave =
-        (point.x * 1.3 + point.y * 0.7).sin() + (point.y * 1.1 - point.x * 0.8 + 1.9).sin() * 0.8;
-    if wave > 1.0 {
+    if worn(point) > 1.0 {
         paints::STONE
     } else {
         paints::MOSS
@@ -231,16 +234,26 @@ fn shapes() -> Shapes {
     let edge = edge();
     let lift = |point: Vec2, height: f32| Vec3::new(point.x, height, point.y);
     // The floor, in even faces, each moss or stone as the floor is about it, a little lighter or darker than the next.
-    shapes.ground(|shapes| {
-        for (index, [a, b, c]) in faces().into_iter().enumerate() {
-            let color = shade((a + b + c) / 3.0);
-            backdrop::facing(
-                shapes,
-                &[lift(a, TERRACE), lift(b, TERRACE), lift(c, TERRACE)],
-                Vec3::Y,
-                color * (0.94 + scatter(index as u32 + 18_000) * 0.12),
-            );
-        }
+    // Each of the ground's layers, moss or, worn, stone, as the ground's rules weigh it.
+    shapes.material(crate::props::GROUND, |shapes| {
+        shapes.ground(|shapes| {
+            for (index, [a, b, c]) in faces().into_iter().enumerate() {
+                let color = shade((a + b + c) / 3.0);
+                let layer = if color == paints::STONE { 2 } else { 3 };
+                shapes.layered(
+                    crate::ground::COLORS[layer],
+                    crate::ground::weights,
+                    |shapes| {
+                        backdrop::facing(
+                            shapes,
+                            &[lift(a, TERRACE), lift(b, TERRACE), lift(c, TERRACE)],
+                            Vec3::Y,
+                            color * (0.94 + scatter(index as u32 + 18_000) * 0.12),
+                        );
+                    },
+                );
+            }
+        });
     });
     // Its sides, rock, down into the mountain, from each piece of its edge, which they share with the floor.
     for (index, corner) in edge.iter().enumerate() {

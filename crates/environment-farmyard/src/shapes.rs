@@ -22,8 +22,12 @@ pub struct Shapes {
     materials: Vec<Option<usize>>,
     material: Option<usize>,
     /// Each corner's texture coordinates, in metres, where what built it knows a natural mapping, as around a trunk and
-    /// up it.
+    /// up it, or where it is unwrapped, as a rock is.
     coordinates: Vec<Option<Vec2>>,
+    /// Each corner's layer weights, where it is drawn with a layered material.
+    weights: Vec<Option<Vec4>>,
+    /// Each face drawn, a flat polygon: where its corners begin, and how many it has.
+    polygons: Vec<(usize, usize)>,
 }
 
 /// `color`, linear RGB, as a vertex colour, varied a little by `seed`, by at most `amount` of itself.
@@ -55,11 +59,13 @@ impl Shapes {
     /// one, whose colour is varied already.
     fn face(&mut self, corners: &[Vec3], normal: Vec3, color: Vec4) {
         let first = self.positions.len() as u32;
+        self.polygons.push((first as usize, corners.len()));
         for corner in corners {
             self.positions.push(*corner);
             self.normals.push(normal);
             self.colors.push(color);
             self.coordinates.push(None);
+            self.weights.push(None);
         }
         for index in 1..corners.len() as u32 - 1 {
             self.indices
@@ -168,6 +174,46 @@ impl Shapes {
         let outer = self.material.replace(material);
         draw(self);
         self.material = outer;
+    }
+
+    /// Draw what `draw` draws as one solid, such as a rock, unwrapped into texture coordinates in metres, so that a
+    /// tiling texture runs on across its edges: its faces gathered into charts, each unfolded flat about the edges its
+    /// faces share, every face at its own size, the seams on its edges ([`crate::unwrap`]).
+    pub fn unwrapped(&mut self, draw: impl FnOnce(&mut Self)) {
+        let first = self.polygons.len();
+        draw(self);
+        let faces: Vec<Vec<Vec3>> = self.polygons[first..]
+            .iter()
+            .map(|(start, count)| self.positions[*start..start + count].to_vec())
+            .collect();
+        let (laid, _) = crate::unwrap::unwrap(&faces);
+        for ((start, _), coordinates) in self.polygons[first..].iter().zip(laid) {
+            for (corner, at) in coordinates.into_iter().enumerate() {
+                self.coordinates[start + corner] = Some(at);
+            }
+        }
+    }
+
+    /// Draw what `draw` draws with a layered material, each corner weighed by `weigh` where it stands, its colour, as
+    /// the layer `reference` would be drawn with it, as a factor of that layer's own colour, so that a face drawn so,
+    /// all of that layer's weight, is drawn as before, and a layer blended into it keeps its own colour, varied as the
+    /// face is.
+    pub fn layered(
+        &mut self,
+        reference: Vec3,
+        weigh: impl Fn(Vec3) -> Vec4,
+        draw: impl FnOnce(&mut Self),
+    ) {
+        let first = self.positions.len();
+        draw(self);
+        for corner in first..self.positions.len() {
+            let color = self.colors[corner];
+            // Exactly, where it can be, so that times the layer's colour it is the face's colour to the bit.
+            let factor =
+                |channel: usize| crate::materials::factor(color[channel], reference[channel]);
+            self.colors[corner] = Vec4::new(factor(0), factor(1), factor(2), color.w);
+            self.weights[corner] = Some(weigh(self.positions[corner]));
+        }
     }
 
     /// The faces drawn as ground so far, each a triangle.
@@ -433,7 +479,7 @@ impl Shapes {
         let primitive = Primitive::new(self.positions, self.normals, self.indices)
             .with_colors(self.colors)
             .with_material(material);
-        laid(primitive, &self.coordinates)
+        weighed(laid(primitive, &self.coordinates), &self.weights)
     }
 
     /// What has been built, as a primitive for each material it is drawn with: `material`'s first, then each that
@@ -453,6 +499,7 @@ impl Shapes {
                 let mut remap = vec![u32::MAX; self.positions.len()];
                 let (mut positions, mut normals, mut colors, mut coordinates, mut indices) =
                     (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
+                let mut weights = Vec::new();
                 for (triangle, _) in self
                     .indices
                     .as_chunks::<3>()
@@ -469,6 +516,7 @@ impl Shapes {
                             normals.push(self.normals[*corner as usize]);
                             colors.push(self.colors[*corner as usize]);
                             coordinates.push(self.coordinates[*corner as usize]);
+                            weights.push(self.weights[*corner as usize]);
                         }
                         indices.push(*at);
                     }
@@ -476,7 +524,7 @@ impl Shapes {
                 let primitive = Primitive::new(positions, normals, indices)
                     .with_colors(colors)
                     .with_material(used);
-                laid(primitive, &coordinates)
+                weighed(laid(primitive, &coordinates), &weights)
             })
             .collect()
     }
@@ -506,6 +554,20 @@ fn laid(primitive: Primitive, coordinates: &[Option<Vec2>]) -> Primitive {
             .map(|coordinates| coordinates.unwrap_or(Vec2::ZERO))
             .collect(),
     )
+}
+
+/// `primitive`, with its corners' layer weights `weights` as its first set, if any was weighed, each not weighed all on
+/// the first layer.
+fn weighed(primitive: Primitive, weights: &[Option<Vec4>]) -> Primitive {
+    if weights.iter().all(Option::is_none) {
+        return primitive;
+    }
+    primitive.with_layer_weights(vec![
+        weights
+            .iter()
+            .map(|weights| weights.unwrap_or(Vec4::X))
+            .collect(),
+    ])
 }
 
 /// The part of the flat, convex polygon `corners` where `side` is no less than nothing, `side` being linear across it,
@@ -641,6 +703,38 @@ mod tests {
         let mut plain = Shapes::new();
         plain.cylinder(Vec3::ZERO, 0.2, 2.0, 5, Vec3::ONE);
         assert!(plain.primitive(0).texture_coordinate_set(0).is_empty());
+    }
+
+    #[test]
+    fn a_layered_face_s_colour_times_its_layer_s_is_its_own_and_each_corner_is_weighed_where_it_stands()
+     {
+        let reference = Vec3::new(0.26, 0.17, 0.1);
+        let mut drawn = Shapes::new();
+        drawn.polygon(
+            &[Vec3::ZERO, Vec3::X, Vec3::new(1.0, 0.0, -1.0)],
+            reference * 0.9,
+        );
+        let mut shapes = Shapes::new();
+        shapes.layered(
+            reference,
+            |point| Vec4::new(1.0 - point.x, point.x, 0.0, 0.0),
+            |shapes| {
+                shapes.polygon(
+                    &[Vec3::ZERO, Vec3::X, Vec3::new(1.0, 0.0, -1.0)],
+                    reference * 0.9,
+                );
+            },
+        );
+        let (before, layered) = (drawn.primitive(0), shapes.primitive(0));
+        for (corner, color) in layered.colors.iter().enumerate() {
+            assert_eq!(
+                color.truncate() * reference,
+                before.colors[corner].truncate()
+            );
+        }
+        assert_eq!(layered.layer_weights[0][1], Vec4::new(0.0, 1.0, 0.0, 0.0));
+        // Unweighed, a primitive carries no weights.
+        assert!(before.layer_weights.is_empty());
     }
 
     #[test]

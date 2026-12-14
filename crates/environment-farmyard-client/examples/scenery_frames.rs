@@ -7,8 +7,9 @@
 //! the world lists for it, and, to compare, without culling, with closed models' back faces drawn, with neither, culled
 //! with every piece lit by every lamp, with 28 more lanterns about the yard, by each piece's lamps and by every lamp,
 //! culled with four burning marshmallows' trails glowing before the eyes, as many as the ring holds, with its
-//! models whole rather than in chunks, with its own lamps and with 32, and with its earth, stone and bark served, in Low
-//! and in High, which samples their textures, the twelve taken in turn frame by frame after a few seconds' warming up, so that the GPU's clock changing affects each alike, each the median of 600 frames. Pass a number for another count, and then a
+//! models whole rather than in chunks, with its own lamps and with 32, and with its surfaces served, in Low, in High,
+//! which samples their textures, the ground's two strongest layers at each pixel, and in Ultra, which samples all four,
+//! the thirteen taken in turn frame by frame after a few seconds' warming up, so that the GPU's clock changing affects each alike, each the median of 600 frames. Pass a number for another count, and then a
 //! configuration's name, such as `culled`, to time it alone, or several separated by `|`, as a frame that culls what
 //! the last culled writes nothing. It times the CPU too: culling, through a render world as the renderer culls, and
 //! culling and encoding both eyes. Run by hand on a desktop GPU, not on CI's lavapipe; see `design/rendering.md`.
@@ -248,6 +249,16 @@ fn main() {
             false,
             textured,
             Tier::High,
+        ),
+        (
+            "culled, Ultra",
+            true,
+            true,
+            false,
+            true,
+            false,
+            textured,
+            Tier::Ultra,
         ),
     ]
     .into_iter()

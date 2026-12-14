@@ -122,9 +122,23 @@ fn earth_stone_and_bark_are_laid_with_their_textures_in_high_and_ultra_and_drawn
                 .map(|renderer| settled(&gpu, renderer, &clips));
             // In Low, with them, as in High without them.
             assert!(low == before, "{name}: Low drew otherwise than before");
-            // High and Ultra alike, otherwise than before wherever earth, stone or bark is seen, little of it from the
+            // High and Ultra alike but where the ground's third and fourth layers show, which Ultra samples and High
+            // does not, otherwise than before wherever earth, stone, bark or the ground is seen, little of it from the
             // terrace, whose stones alone are, but about as bright on the whole.
-            assert!(ultra == high, "{name}: Ultra drew otherwise than High");
+            for (ultra, high) in ultra.iter().zip(&high) {
+                let apart = ultra
+                    .chunks(4)
+                    .zip(high.chunks(4))
+                    .filter(|(ultra, high)| {
+                        ultra.iter().zip(*high).any(|(a, b)| a.abs_diff(*b) > 12)
+                    })
+                    .count();
+                assert!(
+                    apart * 20 < ultra.len() / 4,
+                    "{name}: Ultra drew otherwise than High in {apart} pixels"
+                );
+                assert!((luminance(ultra) - luminance(high)).abs() < 1.5, "{name}");
+            }
             let least = if name == "Upper terrace" {
                 100
             } else {

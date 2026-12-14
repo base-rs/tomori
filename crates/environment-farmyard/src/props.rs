@@ -55,8 +55,12 @@ pub const EARTH: usize = 2;
 pub const STONE: usize = 3;
 pub const BARK: usize = 4;
 pub const CLIFF: usize = 5;
+/// The material of the ground, white as [`PLAIN`] is, its layers, earth, grass, gravel and moss, weighed at each corner
+/// by where it stands ([`crate::ground`]).
+pub const GROUND: usize = 6;
 
-/// The materials of the farmyard's models: [`PLAIN`], [`GLASS`], [`EARTH`], [`STONE`], [`BARK`] and [`CLIFF`].
+/// The materials of the farmyard's models: [`PLAIN`], [`GLASS`], [`EARTH`], [`STONE`], [`BARK`], [`CLIFF`] and
+/// [`GROUND`].
 pub fn materials() -> Vec<Material> {
     vec![
         Material::new("plain", Vec4::ONE),
@@ -65,6 +69,7 @@ pub fn materials() -> Vec<Material> {
         Material::new("stone", Vec4::ONE),
         Material::new("bark", Vec4::ONE),
         Material::new("cliff", Vec4::ONE),
+        Material::new("ground", Vec4::ONE),
     ]
 }
 
@@ -526,8 +531,17 @@ fn meadow(shapes: &mut Shapes) {
         }
         within
     };
+    // The grass a layer of the ground, the beach's shingle as it is.
     for (part, color) in parts {
-        shapes.finely(&part, along, FINELY, color);
+        if color == palette::GRASS {
+            shapes.material(GROUND, |shapes| {
+                shapes.layered(color, crate::ground::meadow, |shapes| {
+                    shapes.finely(&part, along, FINELY, color)
+                })
+            });
+        } else {
+            shapes.finely(&part, along, FINELY, color);
+        }
     }
 }
 
@@ -539,19 +553,21 @@ fn yard() -> (Shapes, Shapes) {
     // across rather than fanned from one corner across the yard, so that it is drawn in chunks of its own.
     meadow(&mut shapes);
     let fence = layout::FENCE;
-    shapes.material(EARTH, |shapes| {
-        shapes.ground(|shapes| {
-            shapes.finely(
-                &[
-                    Vec3::new(fence.low.x, 0.0, fence.high.y),
-                    Vec3::new(fence.high.x, 0.0, fence.high.y),
-                    Vec3::new(fence.high.x, 0.0, fence.low.y),
-                    Vec3::new(fence.low.x, 0.0, fence.low.y),
-                ],
-                |from, to| crate::shapes::even(from, to, FINELY),
-                FINELY,
-                palette::EARTH,
-            )
+    shapes.material(GROUND, |shapes| {
+        shapes.layered(palette::EARTH, crate::ground::weights, |shapes| {
+            shapes.ground(|shapes| {
+                shapes.finely(
+                    &[
+                        Vec3::new(fence.low.x, 0.0, fence.high.y),
+                        Vec3::new(fence.high.x, 0.0, fence.high.y),
+                        Vec3::new(fence.high.x, 0.0, fence.low.y),
+                        Vec3::new(fence.low.x, 0.0, fence.low.y),
+                    ],
+                    |from, to| crate::shapes::even(from, to, FINELY),
+                    FINELY,
+                    palette::EARTH,
+                )
+            })
         })
     });
     path(&mut shapes);
@@ -575,30 +591,33 @@ mod tests {
         let model = model();
         assert_eq!(model.node("yard"), Some(0));
         let primitives = &model.meshes[0].primitives;
-        // The plain parts, the earth, the pines' trunks of bark, and the lantern's glass.
+        // The plain parts, the pines' trunks of bark, the ground, and the lantern's glass.
         let materials: Vec<Option<usize>> = primitives
             .iter()
             .map(|primitive| primitive.material)
             .collect();
         assert_eq!(
             materials,
-            [Some(PLAIN), Some(EARTH), Some(BARK), Some(GLASS)]
+            [Some(PLAIN), Some(BARK), Some(GROUND), Some(GLASS)]
         );
         assert!(primitives[0].positions.len() > 1000);
         assert_eq!(model.materials[GLASS].emissive, palette::GLOW * 1.6);
-        // The earth is inside the fence, and each pine has a trunk of five sides, two triangles each.
-        let (low, high) = primitives[1].bounds();
-        assert!(
-            layout::FENCE
-                .grown(0.01)
-                .contains(glam::Vec2::new(low.x, low.z))
-        );
-        assert!(
-            layout::FENCE
-                .grown(0.01)
-                .contains(glam::Vec2::new(high.x, high.z))
-        );
-        assert!(primitives[2].indices.len() / 3 >= pines().len() * 10);
+        assert_eq!(model.materials[GROUND].name.as_deref(), Some("ground"));
+        // Each pine has a trunk of five sides, two triangles each.
+        assert!(primitives[1].indices.len() / 3 >= pines().len() * 10);
+        // The ground, the earth inside the fence and the meadow beyond it, each corner weighed.
+        let ground = &primitives[2];
+        assert_eq!(ground.layer_weights[0].len(), ground.positions.len());
+        let inside = ground
+            .positions
+            .iter()
+            .filter(|corner| {
+                layout::FENCE
+                    .grown(0.01)
+                    .contains(glam::Vec2::new(corner.x, corner.z))
+            })
+            .count();
+        assert!(inside > 100 && inside < ground.positions.len());
         // Everything but the meadow and the trees is inside the fence.
         let (low, high) = primitives[3].bounds();
         assert!(

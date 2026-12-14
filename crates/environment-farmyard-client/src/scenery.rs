@@ -38,9 +38,9 @@ use tomori_environment_farmyard::campsite;
 use tomori_environment_farmyard::coop::{self, Coop};
 use tomori_environment_farmyard::ferns::{self, Detail, Fern};
 use tomori_environment_farmyard::layout;
+use tomori_environment_farmyard::materials;
 use tomori_environment_farmyard::props::{self, evening, palette};
 use tomori_environment_farmyard::terrace;
-use tomori_environment_farmyard::textures;
 use tomori_environment_farmyard::trail;
 use tomori_render::ui_panel::{Canvas, Panel, Pipeline};
 use tomori_scene::ui_text::{Row, Style};
@@ -458,38 +458,40 @@ impl Drawn {
         );
     }
 
-    /// Lay its materials named for the farmyard's surfaces, earth, stone and bark, with their textures in the compressed
-    /// form `form` a device samples, if it samples one, before it is submitted.
+    /// Lay its materials named for the farmyard's surfaces, earth, stone, bark and the ground's layers, with their
+    /// textures in the compressed form `form` a device samples, if it samples one, before it is submitted.
     fn lay(&mut self, form: Option<Compression>) {
+        // A material of no name is laid as it is, as any other name the farmyard does not know.
         for (material, name) in self.materials.iter_mut().zip(&self.names) {
-            let surface = name.as_deref().and_then(textures::laid_as);
-            if let Some(((surface, metres), form)) = surface.zip(form) {
-                *material = surfaces::laid(material.clone(), surface, metres, form);
-            }
+            let name = name.as_deref().unwrap_or_default();
+            *material = materials::laid(material.clone(), name, form.map(Compression::name));
         }
     }
 
-    /// Draw each of its model's materials as `world` says it in its tier, as the material pipeline draws it, writing only
-    /// what changed, its variants compiled first for that tier, once, as the environment loads.
+    /// Draw each of its model's materials as `world` says it in its tier, or, without a world, as it says them itself, in
+    /// High, as a renderer never told its tier draws, as the material pipeline draws it, writing only what changed, its
+    /// variants compiled first for that tier, once, as the environment loads; so that what it draws is the same with a
+    /// world or without, its ground's layers among them, whose faces' colours vary its layers rather than are its own.
     fn paint(
         &mut self,
         (device, queue): (&wgpu::Device, &wgpu::Queue),
         models: &mut Renderer,
-        world: &World,
+        world: Option<&World>,
     ) {
-        let tier = world.tier();
+        let tier = world.map_or(Tier::High, World::tier);
         if self.compiled != Some(tier) {
             models.compile(device, &self.model, &self.materials, tier);
             self.compiled = Some(tier);
         }
-        let painted = self
-            .painted
-            .iter()
-            .enumerate()
-            .filter_map(|(index, painted)| {
-                world.material(*painted).map(|material| (index, material))
-            });
-        for (index, material) in painted {
+        // Its own material wherever the world has none of it.
+        for (index, own) in self.materials.iter().enumerate() {
+            let material = world
+                .and_then(|world| {
+                    self.painted
+                        .get(index)
+                        .and_then(|painted| world.material(*painted))
+                })
+                .unwrap_or(own);
             self.repainted += usize::from(models.set_material(
                 device,
                 queue,
@@ -511,9 +513,11 @@ impl Drawn {
         views: &Views<'_>,
         listed: bool,
     ) -> Tally {
-        if let Some((world, _)) = views.world() {
-            self.paint((device, queue), models, world);
-        }
+        self.paint(
+            (device, queue),
+            models,
+            views.world().map(|(world, _)| world),
+        );
         match self.item.zip(views.world()).filter(|_| listed) {
             Some((item, (world, _))) => models.light(
                 &mut self.batch,
@@ -1523,12 +1527,13 @@ impl Farmyard {
             device: device.clone(),
             textures: Library::shared(),
         }
-        .expecting(device)
+        .expecting(device, target.queue)
     }
 
     /// Expect its surfaces' textures in the compressed form `device` samples, if it samples one, which it loads as they
-    /// arrive, and lay its earth, stone and bark with them.
-    fn expecting(mut self, device: &wgpu::Device) -> Self {
+    /// arrive, and lay its earth, stone, bark and ground with them, the ground's layers by their colours alone on a device
+    /// that samples neither; and draw each model's materials so from the first frame, with a world or without one.
+    fn expecting(mut self, device: &wgpu::Device, queue: &wgpu::Queue) -> Self {
         let form = Compression::sampled(device.features());
         self.models
             .expect_textures(form.into_iter().flat_map(surfaces::expected));
@@ -1541,6 +1546,7 @@ impl Farmyard {
             beach,
             stones,
             backdrop,
+            models,
             ..
         } = &mut self;
         for drawn in [yard, coop, campsite, sticks, logs, beach, stones]
@@ -1555,6 +1561,7 @@ impl Farmyard {
             .chain(&mut backdrop.plants)
         {
             drawn.lay(form);
+            drawn.paint((device, queue), models, None);
         }
         self
     }

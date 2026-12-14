@@ -1,17 +1,17 @@
 // Released under the MIT License.
 // Copyright, 2026, by Samuel Williams.
 
-//! The farmyard's surface textures: packed earth for the yard, the trail and the campsite's clearing, stone for its
-//! rocks and stones, and bark for the pines', cabbage trees' and podocarps' trunks, each a base colour and a normal map
-//! made by `tomori-texture-generator` from a recipe here, 1,024 texels a side, so that each map's textures share one
+//! The farmyard's surface textures: packed earth, stone for its rocks and stones, bark for the pines', cabbage trees'
+//! and podocarps' trunks, and the ground's grass, gravel and moss, each a base colour, its alpha its height, and a normal
+//! map made by `tomori-texture-generator` from a recipe here, 1,024 texels a side, so that each map's textures share one
 //! texture array, in ASTC, which the Quest samples, and in BC7, which desktops do, as KTX2 with every mip level. Each is
 //! named here by the digest of its bytes, so that a client looks for exactly what its server serves, and the materials
 //! of the farmyard's models of the same names, [`crate::props::EARTH`], [`crate::props::STONE`] and
-//! [`crate::props::BARK`], and the foothills' cliffs, [`crate::props::CLIFF`], with stone's ([`laid_as`]), read them by
-//! their own coordinates where a client's tier samples them. The server generates
-//! them, with the `side` feature, as it first reads them, [`bundle`], or reads them from the folder that
-//! [`GENERATED_TEXTURES`] names, if it keeps them, as the test workflow's many processes do. See `design/farmyard.md`
-//! and `design/rendering.md`.
+//! [`crate::props::BARK`], the foothills' cliffs, [`crate::props::CLIFF`], with stone's ([`laid_as`]), and the ground's
+//! layers, [`crate::props::GROUND`], read them by their own coordinates where a client's tier samples them
+//! ([`crate::materials`]). The server generates them, with the `side` feature, as it first reads them, [`bundle`], or
+//! reads them from the folder that [`GENERATED_TEXTURES`] names, if it keeps them, as the test workflow's many processes
+//! do. See `design/farmyard.md` and `design/rendering.md`.
 use tomori_assets::{AssetRef, Digest};
 
 /// One of the farmyard's surfaces: the material it is for, by name, the tile it is generated as, how many metres a tile
@@ -19,7 +19,8 @@ use tomori_assets::{AssetRef, Digest};
 /// textures.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Surface {
-    /// The material it is for, `earth`, `stone` or `bark`, which names its recipe's surface too.
+    /// The material or the ground's layer it is for, `earth`, `stone`, `bark`, `grass`, `gravel` or `moss`, which names its
+    /// recipe's surface too.
     pub name: &'static str,
     /// Its tile's texels a side, and the seed it is made from.
     pub size: u32,
@@ -48,9 +49,9 @@ pub const FORMS: [&str; 2] = ["astc", "bc7"];
 
 /// The farmyard's surfaces, each 1,024 texels a side. Earth's tile is 3 m across, about 3 mm a texel, laid top-down
 /// alike on every chunk of the ground, so that they meet in it, large enough that its repeats are not seen at once;
-/// stone's 1.5 m, laid on each face of a rock in its plane; bark's 1 m, laid by each trunk's own coordinates, around it
-/// and up it.
-pub const SURFACES: [Surface; 3] = [
+/// stone's 1.5 m, laid by each rock's unwrapped coordinates; bark's 1 m, laid by each trunk's own coordinates, around it
+/// and up it; and the ground's grass, 2 m, its gravel, 1.5 m, and its moss, 2 m, each laid top-down as earth is.
+pub const SURFACES: [Surface; 6] = [
     Surface {
         name: "earth",
         size: 1024,
@@ -91,6 +92,48 @@ pub const SURFACES: [Surface; 3] = [
             "ed7bf4c7ab9e891114634cdc45473d7f889c8d867718684c694d2efb34ae4031",
             "f437366c107f699d154d0fd1e328dfbd6765ab0a5b928349585f4ca985a6c35e",
             "976a6e1363b1bff32a8f55b18a4a71389f68eeba357a546f0cca820527f2058c",
+        ],
+    },
+    Surface {
+        name: "grass",
+        size: 1024,
+        seed: 4,
+        metres: 2.0,
+        flat: [0.07967997, 0.12651928, 0.048770297],
+        height: 0.50524426,
+        digests: [
+            "a5ad376ef2becaa9fb91eaaacff9975471f1424aef04fea225f392f3f2dad1eb",
+            "bd74df14f0d234082d78b8fa2b7915c654e854b50562e0a25c5785fa2f4c7004",
+            "61f3528570548f7f77c95bcd5f9374eb63f6e5d6b9ea516b2a8d301571964fa6",
+            "923823dd6b6e335a864a748708e110186baf752ae3331de22f2eeb58333c8d88",
+        ],
+    },
+    Surface {
+        name: "gravel",
+        size: 1024,
+        seed: 5,
+        metres: 1.5,
+        flat: [0.17271528, 0.15747109, 0.13933618],
+        height: 0.46110034,
+        digests: [
+            "6fedad137cb9b831f0265910c12ea99b26fd5e9f62ce97a9084923e06dfd220e",
+            "b4fd314c71680f7e7bf738309e4339d14b85c7edc5edac8b4e0446be66ae747e",
+            "3219d25eefa71a89c040513e78017256ba020e35ce9839c3ffe98d5797f49440",
+            "47c05e3042156608f55a29de3ad77623263a618e80bb9859d1c203d5f7d21cd8",
+        ],
+    },
+    Surface {
+        name: "moss",
+        size: 1024,
+        seed: 6,
+        metres: 2.0,
+        flat: [0.09966863, 0.15195389, 0.04070119],
+        height: 0.63001674,
+        digests: [
+            "3dc7afe01f21e63c621040b3b44a45f8a3fca7b9e6d2cc0baadd1b186f1ec702",
+            "181e009ba38c4126c7830af49e0010cc3cdc8cc4741eed15c1565a76d3a9872e",
+            "9bc4f76ce12ac5b22c2ca9832a3de8e5fab207ac2f51facb45d52f64434ec8e6",
+            "2c09a28c7dbba5a3620969ec50ae95cc07bbb0312862b133ee3344d1ae47740c",
         ],
     },
 ];
@@ -300,15 +343,16 @@ mod tests {
     #[test]
     fn each_material_of_a_surface_names_its_textures_in_each_form() {
         let names: Vec<String> = assets().map(|asset| asset.name().to_owned()).collect();
-        assert_eq!(names.len(), 12);
+        assert_eq!(names.len(), 24);
         assert_eq!(names[0], "textures/earth-colour.astc.ktx2");
         assert_eq!(names[3], "textures/earth-normal.bc7.ktx2");
         assert_eq!(names[11], "textures/bark-normal.bc7.ktx2");
+        assert_eq!(names[23], "textures/moss-normal.bc7.ktx2");
         // Each of its own bytes.
         let mut digests: Vec<Digest> = assets().map(|asset| asset.digest()).collect();
         digests.sort_by_key(|digest| digest.to_string());
         digests.dedup();
-        assert_eq!(digests.len(), 12);
+        assert_eq!(digests.len(), 24);
         assert_eq!(
             Surface::named("stone").map(|surface| surface.metres),
             Some(1.5)
@@ -326,8 +370,16 @@ mod tests {
                 .zip([crate::props::EARTH, crate::props::STONE, crate::props::BARK])
         {
             assert_eq!(materials[material].name.as_deref(), Some(surface.name));
-            assert_eq!(surface.size, SURFACES[0].size);
         }
+        // The rest the ground's layers, and all of one size, as a texture array's are.
+        let names: Vec<&str> = SURFACES.iter().map(|surface| surface.name).collect();
+        assert_eq!(names[3..], crate::ground::LAYERS[1..]);
+        assert_eq!(names[0], crate::ground::LAYERS[0]);
+        assert!(
+            SURFACES
+                .iter()
+                .all(|surface| surface.size == SURFACES[0].size)
+        );
     }
 
     /// What the server generates of `surface` is exactly what the farmyard names, by digest, and its base colour's mean
@@ -374,6 +426,24 @@ mod tests {
     #[test]
     fn stone_is_generated_as_named() {
         generated_as_named(&SURFACES[1]);
+    }
+
+    #[cfg(feature = "side")]
+    #[test]
+    fn grass_is_generated_as_named() {
+        generated_as_named(&SURFACES[3]);
+    }
+
+    #[cfg(feature = "side")]
+    #[test]
+    fn gravel_is_generated_as_named() {
+        generated_as_named(&SURFACES[4]);
+    }
+
+    #[cfg(feature = "side")]
+    #[test]
+    fn moss_is_generated_as_named() {
+        generated_as_named(&SURFACES[5]);
     }
 
     #[cfg(feature = "side")]
