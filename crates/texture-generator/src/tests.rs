@@ -139,7 +139,7 @@ fn a_ktx2_file_is_read_by_another_reader_and_its_blocks_by_other_decoders() {
             let header = reader.header();
             assert_eq!(
                 header.format.map(|format| format.value()),
-                Some(crate::container::vk_format(format, srgb))
+                Some(crate::container::vulkan_format(format, srgb))
             );
             assert_eq!(
                 (header.pixel_width, header.pixel_height, header.level_count),

@@ -20,7 +20,7 @@ const DESCRIPTOR: usize = 44;
 const BLOCK: usize = 16;
 
 /// The Vulkan format of `format`, in sRGB or linear.
-pub fn vk_format(format: Format, srgb: bool) -> u32 {
+pub fn vulkan_format(format: Format, srgb: bool) -> u32 {
     match (format, srgb) {
         // VK_FORMAT_ASTC_4x4_UNORM_BLOCK and VK_FORMAT_ASTC_4x4_SRGB_BLOCK.
         (Format::Astc, false) => 157,
@@ -56,7 +56,7 @@ fn descriptor(format: Format, srgb: bool) -> [u8; DESCRIPTOR] {
     bytes
 }
 
-/// `chain`, each level compressed to `format`'s blocks by `encode`, as a KTX2 file of the Vulkan format `vk_format`.
+/// `chain`, each level compressed to `format`'s blocks by `encode`, as a KTX2 file of the Vulkan format `vulkan_format`.
 pub fn write(
     chain: &Chain,
     format: Format,
@@ -79,7 +79,7 @@ pub fn write(
     let mut bytes = Vec::with_capacity(end);
     bytes.extend_from_slice(&IDENTIFIER);
     for word in [
-        vk_format(format, srgb),
+        vulkan_format(format, srgb),
         // Each block is read as one, as compressed formats are.
         1,
         chain.width,

@@ -34,7 +34,7 @@ fn fade(t: f32) -> f32 {
     t * t * t * (t * (t * 6.0 - 15.0) + 10.0)
 }
 
-fn lerp(a: f32, b: f32, t: f32) -> f32 {
+fn interpolate(a: f32, b: f32, t: f32) -> f32 {
     a + (b - a) * t
 }
 
@@ -44,9 +44,9 @@ pub fn value(u: f32, v: f32, (across, down): (u32, u32), seed: u32) -> f32 {
     let (y0, y1, ty) = cell(v, down);
     let corner = |x, y| unit(hash(x, y, seed));
     let (tx, ty) = (fade(tx), fade(ty));
-    lerp(
-        lerp(corner(x0, y0), corner(x1, y0), tx),
-        lerp(corner(x0, y1), corner(x1, y1), tx),
+    interpolate(
+        interpolate(corner(x0, y0), corner(x1, y0), tx),
+        interpolate(corner(x0, y1), corner(x1, y1), tx),
         ty,
     )
 }
