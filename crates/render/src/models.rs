@@ -286,6 +286,8 @@ pub struct Shader {
     pub color: Option<Mode>,
     /// Its layer's normal map.
     pub normal: Option<Mode>,
+    /// Whether its normal map is read where its base colour is, by the same coordinates, so that they are found once.
+    pub shared: bool,
 }
 
 impl Shader {
@@ -444,6 +446,15 @@ fn chosen(
         parameters.normal[2][2] = input.factor;
         sets[1] = set_of(input);
     }
+    // Read by the same coordinates, of the same set, scale, variation and transform, they are found once.
+    let laid_alike = |read: [[f32; 4]; 3]| {
+        (
+            read[0][1], read[0][2], read[0][3], read[1], read[2][0], read[2][1],
+        )
+    };
+    shader.shared = shader.color.is_some()
+        && shader.color == shader.normal
+        && laid_alike(parameters.color) == laid_alike(parameters.normal);
     Some((parameters, shader, sets))
 }
 
@@ -775,8 +786,8 @@ pub struct Renderer {
     lighting: wgpu::Buffer,
     frames: [wgpu::BindGroup; 2],
     sampler: wgpu::Sampler,
-    /// A texture's sampler: filtered across up to four texels of the largest level a pixel spans, as the ground is seen
-    /// at a glancing angle, then between levels.
+    /// The environment's textures' sampler: filtered within and between levels, without anisotropy, which the headset's
+    /// GPU pays for in reads and which shows little on calm surfaces seen at a glancing angle.
     surface_sampler: wgpu::Sampler,
     white: wgpu::TextureView,
     /// What each map's array is until its first texture arrives: a white texel, and a normal facing straight out.
@@ -873,7 +884,7 @@ impl Renderer {
             device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
                 label: Some("Model environment layout"),
                 entries: &[
-                    entry(0, fragment, storage()),
+                    entry(0, both, storage()),
                     entry(1, fragment, texture(wgpu::TextureViewDimension::D2Array)),
                     entry(2, fragment, texture(wgpu::TextureViewDimension::D2Array)),
                     entry(3, fragment, SAMPLER),
@@ -977,7 +988,6 @@ impl Renderer {
             mag_filter: wgpu::FilterMode::Linear,
             min_filter: wgpu::FilterMode::Linear,
             mipmap_filter: wgpu::MipmapFilterMode::Linear,
-            anisotropy_clamp: 4,
             ..Default::default()
         });
         let textures = Textures {
@@ -1123,6 +1133,7 @@ impl Renderer {
             ("own_texture", f64::from(u8::from(shader.own))),
             ("color_coordinates", Mode::number(shader.color)),
             ("normal_coordinates", Mode::number(shader.normal)),
+            ("shared_coordinates", f64::from(u8::from(shader.shared))),
         ];
         let compilation_options = wgpu::PipelineCompilationOptions {
             constants: &constants,

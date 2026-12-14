@@ -534,6 +534,7 @@ fn every_variant_is_compiled_as_its_environment_loads_and_kept_in_the_pipeline_c
                     own: false,
                     color: Some(Mode::FacePlane),
                     normal: Some(Mode::FacePlane),
+                    shared: true,
                 })
             );
             assert_eq!(renderer.compiled(), compiled);
@@ -720,6 +721,7 @@ fn a_set_a_primitive_lacks_is_laid_on_each_face_s_plane_and_each_mode_numbered_f
         own: true,
         color: Some(Mode::Set),
         normal: Some(Mode::Set),
+        shared: false,
     };
     // Sets 0 and 2, the colour read by set 0 and the normal map by set 1.
     assert_eq!(
