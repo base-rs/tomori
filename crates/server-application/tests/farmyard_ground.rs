@@ -8,7 +8,7 @@ use tomori_scene::locomotion::{Locomotion, Navmesh};
 
 #[test]
 fn the_server_s_farmyard_ground_is_the_app_s_triangle_for_triangle() {
-    let environments = tomori_server_app::builder().environments().to_vec();
+    let environments = tomori_server_application::builder().environments().to_vec();
     let farmyard = environments
         .iter()
         .find(|environment| environment.id() == tomori_environment_farmyard::ID)
@@ -38,7 +38,7 @@ fn the_server_s_farmyard_ground_is_the_app_s_triangle_for_triangle() {
 
 /// The farmyard's walkable ground, carried into a space as the server carries it, from its arrival to home.
 fn carried_ground() -> Navmesh {
-    let carriage = tomori_protocol::Pose::carriage(&tomori_server_app::farmyard_arrival());
+    let carriage = tomori_protocol::Pose::carriage(&tomori_server_application::farmyard_arrival());
     let carry = |corner: glam::Vec3| {
         glam::Vec3::from(
             carriage
@@ -62,7 +62,7 @@ fn called_to_someone_on_the_upper_terrace_the_agent_stands_on_it_and_goes_there_
     use tomori_server::test_support::{TestServer, TextTranscriber};
     use tomori_server::{Server, WorkspaceRoots};
 
-    let environments = tomori_server_app::builder().environments().to_vec();
+    let environments = tomori_server_application::builder().environments().to_vec();
     let server = TestServer::with_server(FakeBackend::new(), move |backends| {
         Server::new(backends, Arc::new(TextTranscriber::default()))
             .with_environments(environments)
@@ -82,7 +82,7 @@ fn called_to_someone_on_the_upper_terrace_the_agent_stands_on_it_and_goes_there_
     });
     ada.space(|state| state.title == "Farm");
     // Ada teleported up to the terrace, standing where it takes her, looking out over the yard.
-    let carriage = Pose::carriage(&tomori_server_app::farmyard_arrival());
+    let carriage = Pose::carriage(&tomori_server_application::farmyard_arrival());
     let floor = tomori_environment_farmyard::terrace::arrival();
     let eyes = carriage
         .carry(&Pose::at([floor.x, floor.y + 1.6, floor.z]))
@@ -116,7 +116,7 @@ fn called_to_someone_on_the_upper_terrace_the_agent_stands_on_it_and_goes_there_
     // beneath a floor with none under it, nor through one.
     assert!(state.stream);
     let home = carriage
-        .carry(&tomori_server_app::farmyard_agent())
+        .carry(&tomori_server_application::farmyard_agent())
         .position;
     above(&ground, home, state.via, spot);
     // Teleported back down onto the waterfall rock and calling it again, it comes down to her from the terrace, never

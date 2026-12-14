@@ -18,7 +18,7 @@ type Hook = Box<dyn FnOnce(Server) -> Server>;
 
 /// Builds and runs a Tomori server from the `tomori-server` command line, with the backends and environments registered on it.
 ///
-/// [`Server::builder`] starts with Tomori's own backends, `fake` and `opencode`, as their Cargo features allow, and no environments: every environment registers itself, each by the identity in its own crate, as the `tomori-server` program, in the `tomori-server-app` package, registers Sky and the Minimal grid. Another project builds its own server the same way, registering its own, without changing Tomori. Its executable then takes the same command line as `tomori-server`, including `auth`, serves the same way, with token authentication, TLS, Bonjour and speech, and offers what it registered: `--backend NAME` names a registered backend, and clients are offered every registered environment.
+/// [`Server::builder`] starts with Tomori's own backends, `fake` and `opencode`, as their Cargo features allow, and no environments: every environment registers itself, each by the identity in its own crate, as the `tomori-server` program, in the `tomori-server-application` package, registers Sky and the Minimal grid. Another project builds its own server the same way, registering its own, without changing Tomori. Its executable then takes the same command line as `tomori-server`, including `auth`, serves the same way, with token authentication, TLS, Bonjour and speech, and offers what it registered: `--backend NAME` names a registered backend, and clients are offered every registered environment.
 ///
 /// ```no_run
 /// use std::process::ExitCode;

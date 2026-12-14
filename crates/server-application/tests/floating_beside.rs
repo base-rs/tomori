@@ -36,7 +36,7 @@ const SPACE: &str = "space-1";
 
 /// Where the farmyard's own poses stand in a space, carried from its arrival to home, as the server carries them.
 fn carried(pose: Pose) -> Pose {
-    Pose::carriage(&tomori_server_app::farmyard_arrival()).carry(&pose)
+    Pose::carriage(&tomori_server_application::farmyard_arrival()).carry(&pose)
 }
 
 /// The farmyard's scenery, carried into the space as the server carries it: each box about its corners carried.
@@ -72,7 +72,7 @@ fn solids() -> Vec<([f32; 3], [f32; 3])> {
 
 /// The walls of a farmyard space, as the server sends them: the notice board, its status wall.
 fn walls() -> Vec<Wall> {
-    let board = tomori_server_app::farmyard_noticeboard();
+    let board = tomori_server_application::farmyard_noticeboard();
     vec![
         Wall::new("environment-0", WallKind::Environment, carried(board.pose))
             .with_grid(board.grid())
@@ -126,8 +126,8 @@ fn joined(beside: &[Pose]) -> Conversation {
                 colour: None,
             }],
             anchors: Anchors::new()
-                .with_arrival(tomori_server_app::farmyard_arrival())
-                .with_agent(carried(tomori_server_app::farmyard_agent())),
+                .with_arrival(tomori_server_application::farmyard_arrival())
+                .with_agent(carried(tomori_server_application::farmyard_agent())),
             projection: true,
             walls: true,
             wall_locks: true,

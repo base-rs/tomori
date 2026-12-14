@@ -29,7 +29,7 @@ fn circumcentre(a: Vec2, b: Vec2, c: Vec2) -> Vec2 {
 #[test]
 fn the_farmyards_home_ring_is_drawn_on_the_earth_about_the_middle_of_its_workbenchs_curve() {
     // Tomori's own server, offering its own environments, sends a farmyard space's anchors, its workspace this crate.
-    let environments = tomori_server_app::builder().environments().to_vec();
+    let environments = tomori_server_application::builder().environments().to_vec();
     let server = TestServer::with_server(FakeBackend::new(), move |backends| {
         Server::new(backends, Arc::new(TextTranscriber::default()))
             .with_environments(environments)

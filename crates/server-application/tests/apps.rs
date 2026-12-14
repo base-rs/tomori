@@ -87,7 +87,10 @@ fn presented(sceneries: &Sceneries) -> Vec<EnvironmentVersion> {
 
 #[test]
 fn tomoris_own_server_offers_tomoris_own_app_and_spectator_exactly_what_they_present() {
-    let state = std::env::temp_dir().join(format!("tomori-server-app-apps-{}", std::process::id()));
+    let state = std::env::temp_dir().join(format!(
+        "tomori-server-application-apps-{}",
+        std::process::id()
+    ));
     let _ = std::fs::remove_dir_all(&state);
     std::fs::create_dir_all(&state).unwrap();
     let (mut server, address, said) = serve(&state);

@@ -646,7 +646,7 @@ fn the_option_offers_the_environment_only_with_a_repository_and_a_token() {
     };
     // A repository that is not OWNER/NAME is refused as the command line is read, and a server given one without a
     // token does not start. Finding the token is tested in `tests/token.rs`, a process of its own, and serving with one
-    // in `tomori-server-app`'s tests.
+    // in `tomori-server-application`'s tests.
     assert_eq!(run("tomori"), ExitCode::FAILURE);
     assert_eq!(run("ioquatix/tomori"), ExitCode::FAILURE);
     // Its layer of the instructions names the repository.

@@ -1,4 +1,4 @@
-# `tomori-server-app`
+# `tomori-server-application`
 
 [Tomori](https://github.com/base-rs/tomori)'s own server, the `tomori-server` executable, which runs on a PC: it hosts spaces, each bound to an agent session, and serves headsets and other clients over one duplex connection each, with speech recognition and synthesis, live audio between participants, Bonjour advertising, and token authentication over TLS.
 
@@ -6,10 +6,10 @@ It is the [`tomori-server`](https://crates.io/crates/tomori-server) library's bu
 
 ## Usage
 
-The server links the prebuilt [sherpa-onnx](https://k2-fsa.github.io/sherpa/onnx/) libraries through [`tomori-speech`](https://crates.io/crates/tomori-speech). Outside a checkout of Tomori, their build script downloads them without checking them, so first run [`scripts/fetch-sherpa-onnx.sh`](https://github.com/base-rs/tomori/blob/main/scripts/fetch-sherpa-onnx.sh) from a checkout, which verifies the archive, and point `SHERPA_ONNX_ARCHIVE_DIR` at its `.tools/sherpa-onnx`; or, from the root of the checkout, install with `cargo install --path crates/server-app --locked`, which uses it already:
+The server links the prebuilt [sherpa-onnx](https://k2-fsa.github.io/sherpa/onnx/) libraries through [`tomori-speech`](https://crates.io/crates/tomori-speech). Outside a checkout of Tomori, their build script downloads them without checking them, so first run [`scripts/fetch-sherpa-onnx.sh`](https://github.com/base-rs/tomori/blob/main/scripts/fetch-sherpa-onnx.sh) from a checkout, which verifies the archive, and point `SHERPA_ONNX_ARCHIVE_DIR` at its `.tools/sherpa-onnx`; or, from the root of the checkout, install with `cargo install --path crates/server-application --locked`, which uses it already:
 
 ```sh
-SHERPA_ONNX_ARCHIVE_DIR=$PWD/.tools/sherpa-onnx cargo install tomori-server-app
+SHERPA_ONNX_ARCHIVE_DIR=$PWD/.tools/sherpa-onnx cargo install tomori-server-application
 opencode serve --service &
 tomori-server --backend opencode
 ```

@@ -22,7 +22,7 @@ The crates share one version and are released together, so depend on the same ve
 | `tomori-environment-farmyard` | The farmyard environment, an evening yard with a chicken coop and a flock of chickens: its identity, layout, models, the chickens' behaviour, controller and animator graph, and its server side, which its server and client halves share. |
 | `tomori-environment-farmyard-client` | The farmyard's client half: its scenery, the chickens' client side and its teleport profile, registered with a client's sceneries. Tomori's own app and spectator register it. |
 | `tomori-server` | The server library, whose builder registers backends and environments, starting with none, of Tomori's own or another project's. See its Building a Tomori Server guide. |
-| `tomori-server-app` | Tomori's own server, the `tomori-server` executable, which registers Tomori's own environments on the library's builder. |
+| `tomori-server-application` | Tomori's own server, the `tomori-server` executable, which registers Tomori's own environments on the library's builder. |
 
 ## Unpublished crates
 
@@ -33,7 +33,7 @@ The crates share one version and are released together, so depend on the same ve
 - **A client of an existing server:** depend on `tomori-client` and `tomori-protocol`. The client presents tokens and pins certificates, and re-exports discovery; the application supplies the token, and stores the certificate fingerprint to pin.
 - **Another implementation of the protocol, in Rust:** depend on `tomori-protocol` alone, and follow its framing, versioning and keepalive rules.
 - **A backend for another agent:** depend on `tomori-backend`, and report structured events rather than text for display or speech.
-- **A server:** run `tomori-server`, from `tomori-server-app`, or build one of your own on the `tomori-server` library, registering your own backends and environments through `tomori_server::Server::builder`; its Building a Tomori Server guide explains how. Its interface is not stable yet.
+- **A server:** run `tomori-server`, from `tomori-server-application`, or build one of your own on the `tomori-server` library, registering your own backends and environments through `tomori_server::Server::builder`; its Building a Tomori Server guide explains how. Its interface is not stable yet.
 - **An environment:** make a common crate for its identity, and server and client crates beside it, which applications register; `tomori-environment`'s Making an Environment guide explains how.
 
 The design documents in the [Tomori repository](https://github.com/base-rs/tomori/tree/main/design) state the requirements these crates follow, such as `server.md` for the connection and `security.md` for authentication.

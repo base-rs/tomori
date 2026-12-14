@@ -4501,7 +4501,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "tomori-server-app"
+name = "tomori-server-application"
 version = "0.2.0"
 dependencies = [
  "glam 0.33.12",
