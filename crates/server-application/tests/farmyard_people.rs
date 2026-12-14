@@ -40,7 +40,7 @@ const SPACE: &str = "space-1";
 
 /// Where the farmyard's own poses stand in a space, carried from its arrival to home, as the server carries them.
 fn carried(pose: Pose) -> Pose {
-    Pose::carriage(&tomori_server_app::farmyard_arrival()).carry(&pose)
+    Pose::carriage(&tomori_server_application::farmyard_arrival()).carry(&pose)
 }
 
 /// The Tomori wall, beneath the agent's home, as the server stands it.
@@ -49,7 +49,7 @@ fn tomori_wall() -> Wall {
         TOMORI_WALL,
         WallKind::Tomori,
         tomori_protocol::stance::wall_beneath(
-            &carried(tomori_server_app::farmyard_agent()),
+            &carried(tomori_server_application::farmyard_agent()),
             tomori_protocol::cluster::FLOOR,
         ),
     )
@@ -107,8 +107,8 @@ fn joined_with(participants: Vec<Participant>) -> Conversation {
             environment_version: Some(farmyard.version()),
             participants,
             anchors: Anchors::new()
-                .with_arrival(tomori_server_app::farmyard_arrival())
-                .with_agent(carried(tomori_server_app::farmyard_agent())),
+                .with_arrival(tomori_server_application::farmyard_arrival())
+                .with_agent(carried(tomori_server_application::farmyard_agent())),
             projection: true,
             walls: true,
             activity: Activity::Running,

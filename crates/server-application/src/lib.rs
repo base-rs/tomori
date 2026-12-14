@@ -10,7 +10,7 @@ pub const GRID_LABEL: &str = "Grid";
 /// Tomori's own server: Tomori's own backends, and Sky, first, so that a space whose creator names none is bound to it, then the Minimal grid, labelled Grid, and the farmyard, with its server side, which runs each space's flock and the campsite's marshmallow sticks, its noticeboard, a projection wall of its own and its status wall, where participants arrive in it and where the agent's home is, its trail's stations and viewpoints and its campsite, its walkable ground, the navmesh its clients walk on, and its chicken, served by digest to clients that present it, with its author's attribution, from `tomori-environment-farmyard`, each at the identifier and version its crate gives, which Tomori's own app presents it by too; and `--github-repository`, from `tomori-environment-github-server`, which offers the GitHub environment's prototype after them when the command line names a repository.
 ///
 /// ```
-/// let builder = tomori_server_app::builder();
+/// let builder = tomori_server_application::builder();
 /// let offered: Vec<(&str, u32)> = builder
 ///     .environments()
 ///     .iter()

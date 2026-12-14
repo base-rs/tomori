@@ -38,7 +38,7 @@ fn call(server: &TestServer, token: &str, session: &str, name: &str, arguments: 
 
 #[test]
 fn the_agent_has_a_farmyard_hen_peck_when_someone_points_at_her_and_asks() {
-    let environments = tomori_server_app::builder().environments().to_vec();
+    let environments = tomori_server_application::builder().environments().to_vec();
     let backend = FakeBackend::new();
     let server = TestServer::with_tools(backend.clone(), move |backends| {
         Server::new(backends, Arc::new(TextTranscriber::default()))

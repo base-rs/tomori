@@ -2,7 +2,7 @@
 
 A conversational spatial workspace for people and agents, currently a native **Rust + OpenXR + wgpu/Vulkan** prototype for **Meta Quest 3**. 128 agents inhabit a moonlit Sky environment or a minimal floor grid. Real stereo views use the headset's predicted poses and asymmetric eye projections. The Quest renders the interactive scene and joins conversations through a Tomori server on the PC, which runs the agent sessions.
 
-Tomori is the name of both the system and its conversational coordinator; see [docs/naming.md](docs/naming.md). The headset and desktop application is the Rust package `tomori-client-quest`, whose library and executable are named `tomori`, and the server is `tomori-server`, from the package `tomori-server-app`; the other crates are listed under [Crates](#crates). The headset finds servers with Bonjour or over USB; several participants can share a space. Hold **X** to talk to the space's agent: the server transcribes what you say and queues it, and the agent's replies are spoken. Sky is an early environment blockout, not finished artwork. Private workspace memory and session state are not included in this public source repository.
+Tomori is the name of both the system and its conversational coordinator; see [docs/naming.md](docs/naming.md). The headset and desktop application is the Rust package `tomori-client-quest`, whose library and executable are named `tomori`, and the server is `tomori-server`, from the package `tomori-server-application`; the other crates are listed under [Crates](#crates). The headset finds servers with Bonjour or over USB; several participants can share a space. Hold **X** to talk to the space's agent: the server transcribes what you say and queues it, and the agent's replies are spoken. Sky is an early environment blockout, not finished artwork. Private workspace memory and session state are not included in this public source repository.
 
 - **Right trigger:** choose what the right controller's ray points at; outside a space, a pull that starts away from every object attracts the swarm to the right controller. In a space it attracts nothing and leaves the agent where it is: call the agent by voice, "come here", or with **Call Tomori here** in the hand menu (see [design/interaction.md](design/interaction.md)).
 - **A:** connect, join a space, or confirm an approval; outside a space, otherwise reset the swarm.
@@ -21,7 +21,7 @@ Each space is bound to one environment, chosen when it is created and the same f
 A first experiment of the GitHub environment proposed in [docs/proposals/github-and-code-environments.md](docs/proposals/github-and-code-environments.md): start the server with `--github-repository OWNER/NAME`, and an owner can change a space to **GitHub** from the hand menu's **Space** section. Its cards, the repository's open issues and pull requests, start in an inbox front left of you. Point at one with the right ray to highlight it, squeeze the right grip to pick it up and carry it along the ray, and let go to put it down, or over the inbox to put it back. Everyone in the space sees where cards are put, and the server keeps that with the space. Point at a card as you press **X** to ask the agent about it. The server reads GitHub, read-only, with the token in `GITHUB_TOKEN` or else from `gh auth token`, and never sends it to the headset or the agent:
 
 ```sh
-cargo run -p tomori-server-app --bin tomori-server -- --backend opencode --github-repository base-rs/tomori
+cargo run -p tomori-server-application --bin tomori-server -- --backend opencode --github-repository base-rs/tomori
 ```
 
 Nothing is changed on GitHub, and only participants see the cards; see [design/github.md](design/github.md).
@@ -57,7 +57,7 @@ Start the server on the PC with the OpenCode backend (see [design/server.md](des
 ```sh
 bash scripts/fetch-sherpa-onnx.sh
 opencode serve --service &
-cargo run -p tomori-server-app --bin tomori-server -- --backend opencode
+cargo run -p tomori-server-application --bin tomori-server -- --backend opencode
 ```
 
 Anyone who can reach the server can watch its spaces as a visitor. Creating spaces, talking to the agent and approving its tools need a token (see [design/security.md](design/security.md)). The easiest way to get one is to pair: choose the gold key beside the connected server in the headset, and it shows a 6-digit code. Type that code on the server's console to confirm, or compare it with the code on the status page and confirm there, and the headset then keeps an owner token for that server. The server never writes the code to its console or log, and a wrong code typed declines the pairing, so pair again. A server started with `--no-visitors` still admits a device that asks to pair.
@@ -65,7 +65,7 @@ Anyone who can reach the server can watch its spaces as a visitor. Creating spac
 You can also make an owner token on the PC, and give it to the headset or the desktop client once; each keeps it for that server:
 
 ```sh
-cargo run -p tomori-server-app --bin tomori-server -- auth mint --owner --name "Sam's Quest"
+cargo run -p tomori-server-application --bin tomori-server -- auth mint --owner --name "Sam's Quest"
 TOMORI_TOKEN=tomori_… bash scripts/android.sh run     # or: tomori --xr --server HOST:8765 --token tomori_…
 ```
 
@@ -149,7 +149,7 @@ Recognition and synthesis run inside the server through sherpa-onnx, whose libra
 ```sh
 bash scripts/fetch-asr-model.sh
 bash scripts/fetch-tts-model.sh
-cargo run -p tomori-server-app --bin tomori-server -- --backend opencode --speech-root .
+cargo run -p tomori-server-application --bin tomori-server -- --backend opencode --speech-root .
 ```
 
 Speech runs on the CPU, including on macOS; see [crates/speech/readme.md](crates/speech/readme.md) for CUDA on Linux. Without `--speech-root`, or if the recognition model can't load, every utterance fails with an error that says so. Without the punctuation model, which `scripts/fetch-asr-model.sh` also fetches, transcripts are lowercase and unpunctuated, and the server says "Transcript punctuation: unavailable" when it starts. Replies are spoken with Kokoro, which needs another 700 MB; without it the server says "Speech synthesis: off" or "unavailable" when it starts, and replies are only shown.
@@ -324,7 +324,7 @@ The workspace's crates are named `tomori-` followed by their role, in folders un
 - [`tomori-environment-sky`](crates/environment-sky/readme.md) and [`tomori-environment-sky-client`](crates/environment-sky-client/readme.md): the Sky environment's identity, which its server and client halves share, and its renderer, which Tomori's own app and spectator register.
 - [`tomori-environment-github`](crates/environment-github/readme.md), [`tomori-environment-github-server`](crates/environment-github-server/readme.md) and [`tomori-environment-github-client`](crates/environment-github-client/readme.md): the GitHub prototype's identity, its server half, with the GitHub client, the token and `--github-repository`, and its client half.
 - [`tomori-server`](crates/server/readme.md): the server library, which another project builds a server of its own on, registering its own backends and environments through `Server::builder()`. [examples/server](examples/server/readme.md) is an example.
-- [`tomori-server-app`](crates/server-app/readme.md): Tomori's own server, the `tomori-server` executable, installed with `cargo install tomori-server-app`, which registers Tomori's own environments on the library's builder.
+- [`tomori-server-application`](crates/server-application/readme.md): Tomori's own server, the `tomori-server` executable, installed with `cargo install tomori-server-application`, which registers Tomori's own environments on the library's builder.
 - [`tomori-text`](crates/text/readme.md): the bundled fonts and the signed-distance-field glyph atlas that text is drawn from.
 - [`tomori-scene`](crates/scene/readme.md): the platform-neutral client, with the frame step, the conversation, and the panels' layout, free of rendering, windowing and device code.
 - [`tomori-render`](crates/render/readme.md): the wgpu renderers and shaders that the headset, the desktop window and the spectator share, and the `Scenery` that draws an environment.
@@ -359,13 +359,13 @@ cargo bake android:apk:verify tomori-0.2.0.apk
 
 A release APK cannot update a locally built one, or the other way round: they are the same app, `com.codeotaku.tomori`, signed with different keys, so switching between them means uninstalling first, which loses the app's pairing.
 
-Most of Tomori's crates were first published at 0.2.0; `tomori-assets`, `tomori-world`, `tomori-environment`, `tomori-environment-sky-client`, `tomori-environment-github`, `tomori-environment-github-server`, `tomori-environment-github-client`, `tomori-environment-farmyard`, `tomori-environment-farmyard-client`, `tomori-highlight`, `tomori-physics`, `tomori-prometheus` and `tomori-server-app` have not been yet, and need a first upload before the next release. A release publishes the crates listed under [Crates](#crates), which `cargo bake cargo:packages` lists, and `cargo publish --workspace --dry-run --locked` checks that they package and build. Between releases, while the workspace's version is one already on crates.io, it builds each crate against the published copies of the others at that version, so it fails once a crate uses something newer; it passes again once the release bumps the version. Each crate's first upload is `cargo bake cargo:bootstrap PACKAGE`, with an owner token, which also registers `publish.yml` as its trusted publisher, so that later releases publish through GitHub Actions. Upload them in the order of their dependencies, since crates.io needs a crate's dependencies, including dev-dependencies with a version, to exist first:
+Most of Tomori's crates were first published at 0.2.0; `tomori-assets`, `tomori-world`, `tomori-environment`, `tomori-environment-sky-client`, `tomori-environment-github`, `tomori-environment-github-server`, `tomori-environment-github-client`, `tomori-environment-farmyard`, `tomori-environment-farmyard-client`, `tomori-highlight`, `tomori-physics`, `tomori-prometheus` and `tomori-server-application` have not been yet, and need a first upload before the next release. A release publishes the crates listed under [Crates](#crates), which `cargo bake cargo:packages` lists, and `cargo publish --workspace --dry-run --locked` checks that they package and build. Between releases, while the workspace's version is one already on crates.io, it builds each crate against the published copies of the others at that version, so it fails once a crate uses something newer; it passes again once the release bumps the version. Each crate's first upload is `cargo bake cargo:bootstrap PACKAGE`, with an owner token, which also registers `publish.yml` as its trusted publisher, so that later releases publish through GitHub Actions. Upload them in the order of their dependencies, since crates.io needs a crate's dependencies, including dev-dependencies with a version, to exist first:
 
 1. `tomori-protocol`, `tomori-security`, `tomori-backend`, `tomori-environment`, `tomori-assets`, `tomori-world`, after `tomori-assets`, `tomori-physics`, `tomori-environment-sky`, `tomori-environment-github`, `tomori-environment-farmyard`, after `tomori-physics`, `tomori-prometheus` and `tomori-text`;
 2. `tomori-discovery`, `tomori-speech`, `tomori-highlight` and `tomori-backend-opencode`;
 3. `tomori-client`;
 4. `tomori-server`;
-5. `tomori-environment-github-server`, then `tomori-server-app`;
+5. `tomori-environment-github-server`, then `tomori-server-application`;
 6. `tomori-scene`, which depends on `tomori-server` for the test server behind its `testing` feature;
 7. `tomori-render`;
 8. `tomori-environment-sky-client`, `tomori-environment-github-client` and `tomori-environment-farmyard-client`;

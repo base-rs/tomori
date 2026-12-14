@@ -49,7 +49,7 @@ fn packages() -> Vec<Value> {
 enum Role {
     /// An environment's crate: `tomori-environment-NAME`, its common crate, or `…-server` or `…-client`, its halves. `tomori-environment`, the interface of a server side, is core.
     Environment(Half),
-    /// One of Tomori's own programs, which registers Tomori's own environments: `tomori-server-app`.
+    /// One of Tomori's own programs, which registers Tomori's own environments: `tomori-server-application`.
     App,
     /// An example of a downstream project, or the private development tasks, to which the rule does not apply.
     Exempt,
@@ -74,7 +74,7 @@ fn role(name: &str) -> Role {
         } else {
             Half::Common
         })
-    } else if name == "tomori-server-app" {
+    } else if name == "tomori-server-application" {
         Role::App
     } else if name.starts_with("tomori-example-") || name == "tomori-bake" {
         Role::Exempt
@@ -122,7 +122,7 @@ fn packages_are_told_apart_by_their_names() {
     );
     assert_eq!(role("tomori-environment"), Role::Core);
     assert_eq!(role("tomori-server"), Role::Core);
-    assert_eq!(role("tomori-server-app"), Role::App);
+    assert_eq!(role("tomori-server-application"), Role::App);
     assert_eq!(role("tomori-example-headset"), Role::Exempt);
 }
 
@@ -225,7 +225,7 @@ fn no_core_crate_depends_on_an_environment_or_an_app() {
             let development = dependency["kind"].as_str() == Some("dev");
             match role(dependency_name) {
                 Role::Environment(_) => {
-                    // Only Tomori's own app may name an environment, optionally, through `app` alone, and never as a development dependency, as the apps' agreement is tested in `tomori-server-app`.
+                    // Only Tomori's own app may name an environment, optionally, through `app` alone, and never as a development dependency, as the apps' agreement is tested in `tomori-server-application`.
                     let through_app = dependency["optional"].as_bool() == Some(true)
                         && !development
                         && app.contains(&dependency_name)
@@ -438,7 +438,7 @@ fn physics_is_simulated_by_servers_and_never_by_a_client() {
     assert!(simulates("rapier3d") && !simulates("tomori-physics"));
     // The server simulates the farmyard's stones, so that the rule below checks something.
     assert!(
-        tree("tomori-server-app", "normal,build", &[])
+        tree("tomori-server-application", "normal,build", &[])
             .iter()
             .any(|name| simulates(name))
     );

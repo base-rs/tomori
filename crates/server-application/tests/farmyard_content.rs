@@ -17,7 +17,7 @@ use tomori_server::test_support::{TestServer, TextTranscriber};
 #[test]
 fn a_client_presenting_the_farmyard_fetches_its_chicken_by_digest_and_loads_it_from_its_cache_alone()
  {
-    let environments = tomori_server_app::builder().environments().to_vec();
+    let environments = tomori_server_application::builder().environments().to_vec();
     let farmyard = environments
         .iter()
         .find(|environment| environment.id() == tomori_environment_farmyard::ID)

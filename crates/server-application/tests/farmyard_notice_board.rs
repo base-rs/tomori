@@ -35,12 +35,12 @@ const SPACE: &str = "space-1";
 
 /// Where the farmyard's own poses stand in a space, carried from its arrival to home, as the server carries them.
 fn carried(pose: Pose) -> Pose {
-    Pose::carriage(&tomori_server_app::farmyard_arrival()).carry(&pose)
+    Pose::carriage(&tomori_server_application::farmyard_arrival()).carry(&pose)
 }
 
 /// The farmyard's notice board, as the server sends it: carried, two slots wide and one high, and locked.
 fn notice_board() -> Wall {
-    let board = tomori_server_app::farmyard_noticeboard();
+    let board = tomori_server_application::farmyard_noticeboard();
     Wall::new("environment-0", WallKind::Environment, carried(board.pose))
         .with_grid(board.grid())
         .with_locked(true)
@@ -84,8 +84,8 @@ fn joined() -> Conversation {
                 colour: None,
             }],
             anchors: Anchors::new()
-                .with_arrival(tomori_server_app::farmyard_arrival())
-                .with_agent(carried(tomori_server_app::farmyard_agent())),
+                .with_arrival(tomori_server_application::farmyard_arrival())
+                .with_agent(carried(tomori_server_application::farmyard_agent())),
             projection: true,
             walls: true,
             wall_locks: true,
@@ -97,7 +97,7 @@ fn joined() -> Conversation {
         WallKind::Tomori,
         // Beneath the agent's home, as the server stands it.
         tomori_protocol::stance::wall_beneath(
-            &carried(tomori_server_app::farmyard_agent()),
+            &carried(tomori_server_application::farmyard_agent()),
             tomori_protocol::cluster::FLOOR,
         ),
     )
