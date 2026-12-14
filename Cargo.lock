@@ -4083,18 +4083,13 @@ checksum = "06bdbd8cfc056b8d2e2e85f29b56a3bdbecb527cef81eb39e3e7b98af4652770"
 name = "tomori-assets"
 version = "0.2.0"
 dependencies = [
- "bytemuck",
  "glam 0.33.12",
  "image",
  "log",
- "pollster",
  "serde",
  "serde_json",
  "sha2 0.10.9",
- "tomori-protocol",
- "tomori-render",
  "tomori-scene",
- "wgpu",
 ]
 
 [[package]]

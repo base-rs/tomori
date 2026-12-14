@@ -134,74 +134,9 @@ pub fn deformed(primitive: &Primitive, joints: &[Mat4], node: Mat4) -> Vec<Vec3>
 }
 
 #[cfg(test)]
-pub(crate) mod tests {
+mod tests {
     use super::*;
-    use crate::model::{Animation, Channel, INFLUENCES, Interpolation, Limits, Mesh, Node, Skin};
-
-    /// A two-bone arm, its mesh a triangle bound half to each bone, whose elbow bends a quarter turn over a second.
-    pub(crate) fn arm() -> Model {
-        let mut triangle = Primitive::new(
-            vec![
-                Vec3::ZERO,
-                Vec3::new(1.0, 0.0, 0.0),
-                Vec3::new(2.0, 0.0, 0.0),
-            ],
-            Vec::new(),
-            vec![0, 1, 2],
-        );
-        triangle.joints = vec![[0; INFLUENCES], [0, 1, 0, 0, 0, 0, 0, 0], [1; INFLUENCES]];
-        triangle.weights = vec![
-            [1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
-            [0.5, 0.5, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
-            [1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
-        ];
-        let mut model = Model {
-            nodes: vec![
-                Node::new("shoulder", Transform::IDENTITY).with_children(vec![1]),
-                Node::new("elbow", Transform::new(Vec3::X, Quat::IDENTITY, Vec3::ONE)),
-                Node::new("arm", Transform::IDENTITY)
-                    .with_mesh(0)
-                    .with_skin(0),
-                Node::new("loose", Transform::IDENTITY),
-            ],
-            roots: vec![0, 2],
-            meshes: vec![Mesh::new("arm", vec![triangle])],
-            skins: vec![Skin {
-                joints: vec![0, 1],
-                inverse_binds: vec![Mat4::IDENTITY, Mat4::from_translation(-Vec3::X)],
-            }],
-            animations: vec![Animation {
-                name: Some("bend".into()),
-                channels: vec![Channel {
-                    node: 1,
-                    property: Property::Rotation,
-                    interpolation: Interpolation::Linear,
-                    times: vec![0.0, 1.0],
-                    values: vec![
-                        Vec4::from(Quat::IDENTITY),
-                        Vec4::from(Quat::from_rotation_z(std::f32::consts::FRAC_PI_2)),
-                    ],
-                }],
-                duration: 1.0,
-            }],
-            ..Model::default()
-        };
-        model.animations[0].channels.push(Channel {
-            node: 0,
-            property: Property::Scale,
-            interpolation: Interpolation::Step,
-            times: vec![0.0],
-            values: vec![Vec4::ONE],
-        });
-        model.animations[0].channels.push(Channel {
-            node: 0,
-            property: Property::Translation,
-            interpolation: Interpolation::Step,
-            times: vec![0.0],
-            values: vec![Vec4::ZERO],
-        });
-        model.checked(&Limits::default()).unwrap()
-    }
+    use crate::testing::arm;
 
     #[test]
     fn a_bent_arm_moves_the_vertices_bound_to_its_forearm() {

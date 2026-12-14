@@ -23,8 +23,8 @@ gltf = { version = "1.4", default-features = false, features = ["utils", "names"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 log = "0.4"
 tomori-client = { version = "0.2.0", path = "../client" }
-# Boxes and frustums, which the renderer and its sceneries cull what they draw with; without its GPU drawing.
-tomori-assets = { version = "0.2.0", path = "../assets", default-features = false }
+# Models, which it draws, and the boxes and frustums the renderer and its sceneries cull what they draw with.
+tomori-assets = { version = "0.2.0", path = "../assets" }
 tomori-protocol = { version = "0.2.0", path = "../protocol" }
 tomori-scene = { version = "0.2.0", path = "../scene" }
 tomori-text = { version = "0.2.0", path = "../text" }
@@ -45,7 +45,14 @@ wgpu = { version = "30.0.1", default-features = false, features = ["metal"] }
 name = "panel_frames"
 required-features = ["test-gpu"]
 
+# A downstream's avatar, registered with a client's sceneries and drawn with this crate's models, on the shared test device.
+[[test]]
+name = "avatar"
+required-features = ["test-gpu"]
+
 [dev-dependencies]
+# The models its drawing tests draw: a skinned arm, a box and a binary glTF file.
+tomori-assets = { version = "0.2.0", path = "../assets", features = ["testing"] }
 naga = { version = "30.0.1", features = ["wgsl-in"] }
 pollster = "0.4"
 serde_json = "1"

@@ -20,8 +20,8 @@ use std::time::Instant;
 use bytemuck::{Pod, Zeroable};
 use glam::{Mat4, Vec3};
 use tomori_assets::bounds::{Aabb, Tally};
-use tomori_assets::gpu::{Batch, GpuModel, Lamp, Lighting, Renderer};
 use tomori_assets::{Instance, Library, Model};
+use tomori_render::models::{Batch, GpuModel, Lamp, Lighting, Renderer};
 use tomori_render::scenery::{Scenery, Target, Views};
 use tomori_render::world::{
     Alpha, EnvironmentLight, Item, ItemId, Layer, Light, LightId, Material, MaterialId, Mobility,
@@ -58,8 +58,8 @@ macro_rules! shader {
 // The farmyard's models are lit by as many lamps as the render world lights a root by, and each piece by as many as it
 // lights an instance by.
 const _: () = assert!(
-    tomori_assets::gpu::LAMPS == tomori_render::world::LIGHTS
-        && tomori_assets::gpu::PIECE_LAMPS == tomori_render::world::LIGHTS_PER_INSTANCE
+    tomori_render::models::LAMPS == tomori_render::world::LIGHTS
+        && tomori_render::models::PIECE_LAMPS == tomori_render::world::LIGHTS_PER_INSTANCE
 );
 
 /// How the ferns are shaded, in the render world: by the farmyard's own pipeline, lit by their own few lamps.
@@ -86,7 +86,7 @@ struct SkyCamera {
     moonlight: [f32; 4],
     sky: [f32; 4],
     ground: [f32; 4],
-    lamps: [[f32; 4]; 2 * tomori_assets::gpu::LAMPS],
+    lamps: [[f32; 4]; 2 * tomori_render::models::LAMPS],
     /// How many lamps there are, in its first component.
     counts: [u32; 4],
 }
@@ -103,7 +103,7 @@ pub(crate) struct FernVertex {
 }
 
 /// A fern placed, as its shader reads it: its foot and how it is turned, how large it is and its phase, and its lamps,
-/// as [`tomori_assets::gpu::lamps`] packs them for the farmyard's models, or every lamp, [`EVERY`].
+/// as [`tomori_render::models::lamps`] packs them for the farmyard's models, or every lamp, [`EVERY`].
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
 pub(crate) struct FernInstance {
@@ -124,7 +124,7 @@ impl From<&Fern> for FernInstance {
 }
 
 /// A fern's lamps when none are listed: every lamp of the farmyard's.
-pub(crate) const EVERY: [u32; 4] = tomori_assets::gpu::EVERY_LAMP;
+pub(crate) const EVERY: [u32; 4] = tomori_render::models::EVERY_LAMP;
 
 /// A point of the ranges, as their shader reads it.
 #[repr(C)]
@@ -881,7 +881,7 @@ impl Ferns {
         match self.item.zip(views.world()).filter(|_| listed) {
             Some((item, (world, _))) if world.instances(item) == self.ferns.len() => {
                 self.next_lamps.extend(world.lit(item).map(|lit| {
-                    tomori_assets::gpu::lamps(lit.iter().map(|lit| (lit.light, lit.weight)))
+                    tomori_render::models::lamps(lit.iter().map(|lit| (lit.light, lit.weight)))
                 }));
             }
             _ => self.next_lamps.resize(self.ferns.len(), EVERY),
@@ -1821,7 +1821,7 @@ impl Scenery for Farmyard {
                 })
             }),
             counts: [
-                lit.lamps.len().min(tomori_assets::gpu::LAMPS) as u32,
+                lit.lamps.len().min(tomori_render::models::LAMPS) as u32,
                 0,
                 0,
                 0,

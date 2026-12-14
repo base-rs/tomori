@@ -21,9 +21,9 @@ use crate::model::{
     Model, Node, Primitive, Property, Skin, TEXTURE_COORDINATE_SETS, Texture, Transform,
 };
 
-const MAGIC: u32 = 0x4654_6c67;
-const JSON: u32 = 0x4e4f_534a;
-const BIN: u32 = 0x004e_4942;
+pub(crate) const MAGIC: u32 = 0x4654_6c67;
+pub(crate) const JSON: u32 = 0x4e4f_534a;
+pub(crate) const BIN: u32 = 0x004e_4942;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -1007,4 +1007,4 @@ pub fn read(bytes: &[u8], limits: &Limits) -> Result<Model, Error> {
 }
 
 #[cfg(test)]
-pub(crate) mod tests;
+mod tests;

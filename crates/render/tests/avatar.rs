@@ -6,15 +6,12 @@
 //! a trivial controller of its own, registered with a client's sceneries beside a scenery that draws it with this
 //! crate's renderer. A space whose backend names it shows it at the agent anchor in place of the swarm, without
 //! changing Tomori. See Tomori's `design/avatars.md`.
-#![cfg(feature = "gpu")]
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use glam::{Mat4, Quat, Vec3, Vec4};
-use tomori_assets::{
-    Instance, Limits, Material, Mesh, Model, Node, Pose, Primitive, Transform,
-    gpu::{Batch, GpuModel, Lighting, Renderer},
-};
+use tomori_assets::{Instance, Limits, Material, Mesh, Model, Node, Pose, Primitive, Transform};
+use tomori_render::models::{Batch, GpuModel, Lighting, Renderer};
 use tomori_render::scenery::{Sceneries, Scenery, Target};
 use tomori_scene::{
     anchors::Anchor,

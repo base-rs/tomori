@@ -15,7 +15,7 @@ The crates share one version and are released together, so depend on the same ve
 | `tomori-backend` | The backend-neutral interface between the server and coding agents: implement `Backend` and `Session` to drive another agent. |
 | `tomori-backend-opencode` | The backend that drives OpenCode sessions on a running `opencode serve`. |
 | `tomori-environment` | The interface of an environment's server side: implement `ServerSide` to run a program in the server for each space bound to the environment. Its Making an Environment guide describes an environment's common, server and client crates. |
-| `tomori-assets` | Environments' assets, loaded at runtime: content-addressed `.glb` models read as untrusted input, their instances and poses, and drawing them skinned with wgpu (the default `gpu` feature). See its Using Tomori's Assets guide. |
+| `tomori-assets` | Environments' assets, loaded at runtime: content-addressed `.glb` models read as untrusted input, their instances and poses, free of GPU code; `tomori-render` draws them. See its Using Tomori's Assets guide. |
 | `tomori-speech` | Streaming speech recognition, speakable text selection and synthesis, through prebuilt sherpa-onnx libraries. |
 | `tomori-environment-sky` | The identity of the Sky environment, its identifier and version, which its server and client halves share. |
 | `tomori-environment-sky-client` | The renderer of the Sky environment, a moonlit sky, clouds, a platform and a shrine, drawn with wgpu, and its registration as a scenery. Tomori's own app and spectator register it; its interface changes when environments get a shared interface. |

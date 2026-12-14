@@ -38,12 +38,11 @@ jobs:
         run: cargo fmt --all -- --check
       - name: Run Clippy
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
-      # An environment's server side uses tomori-assets without its gpu feature, so its core must build, lint cleanly and depend on no GPU crate without it. See design/assets.md.
-      - name: Check tomori-assets without the GPU
+      # An environment's server side uses tomori-assets, so it must depend on no GPU crate: models are drawn by tomori-render, which depends on it, never the reverse. See design/assets.md.
+      - name: Check tomori-assets is free of the GPU
         run: |
-          cargo clippy --package tomori-assets --no-default-features --all-targets --locked -- -D warnings
-          if cargo tree --package tomori-assets --no-default-features --edges normal --prefix none --locked | grep -E '^(wgpu|naga|ash|tomori-render) '; then
-            echo "::error file=crates/assets/Cargo.toml::tomori-assets depends on a GPU crate without its gpu feature."
+          if cargo tree --package tomori-assets --all-features --edges normal,dev --prefix none --locked | grep -E '^(wgpu|naga|ash|tomori-render) '; then
+            echo "::error file=crates/assets/Cargo.toml::tomori-assets depends on a GPU crate."
             exit 1
           fi
 

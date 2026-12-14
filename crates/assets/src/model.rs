@@ -344,6 +344,18 @@ pub struct Texture {
     pub pixels: Vec<u8>,
 }
 
+impl Texture {
+    /// `width` by `height` texels of `pixels`, RGBA in sRGB, row by row, as a model built in code or a renderer's
+    /// placeholder has them.
+    pub fn new(width: u32, height: u32, pixels: Vec<u8>) -> Self {
+        Self {
+            width,
+            height,
+            pixels,
+        }
+    }
+}
+
 impl std::fmt::Debug for Texture {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter

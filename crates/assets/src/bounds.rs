@@ -465,4 +465,4 @@ impl Primitive {
 }
 
 #[cfg(test)]
-pub(crate) mod tests;
+mod tests;

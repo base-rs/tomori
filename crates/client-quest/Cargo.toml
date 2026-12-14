@@ -33,7 +33,7 @@ log = "0.4"
 openxr = "0.22"
 tomori-protocol = { version = "0.2.0", path = "../protocol" }
 # On Android, environments' assets are read from the APK's `assets` folder, which the app adds to the shared library.
-tomori-assets = { version = "0.2.0", path = "../assets", default-features = false }
+tomori-assets = { version = "0.2.0", path = "../assets" }
 tomori-render = { version = "0.2.0", path = "../render" }
 tomori-scene = { version = "0.2.0", path = "../scene" }
 # The farmyard, which Tomori's own app registers.

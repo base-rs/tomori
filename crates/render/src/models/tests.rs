@@ -6,11 +6,11 @@
 use std::sync::Arc;
 
 use glam::{Mat4, Quat, Vec3, Vec4};
-use tomori_render::test_gpu;
+use tomori_assets::bounds::{Frustum, Tally};
+use tomori_assets::{Pose, Transform};
 
 use super::*;
-use crate::bounds::{Frustum, Tally};
-use crate::{Pose, Transform};
+use crate::test_gpu;
 
 const SIZE: u32 = 96;
 
@@ -150,7 +150,7 @@ fn projected(view_projection: Mat4, point: Vec3) -> (f32, f32) {
 
 /// The arm, thickened into a strip so that it covers pixels, with square ends.
 fn arm() -> Arc<Model> {
-    let mut model = crate::pose::tests::arm();
+    let mut model = tomori_assets::testing::arm();
     let primitive = &mut model.meshes[0].primitives[0];
     for (position, joint) in [
         (Vec3::new(1.0, -0.3, 0.0), 0),
@@ -178,16 +178,6 @@ fn camera() -> Mat4 {
 
 fn even() -> Lighting {
     Lighting::new(Vec3::Y, Vec3::ZERO, Vec3::ONE, Vec3::ONE)
-}
-
-#[test]
-fn every_shader_is_valid_wgsl() {
-    let files = test_gpu::wgsl_files(concat!(env!("CARGO_MANIFEST_DIR"), "/src"));
-    let names: Vec<_> = files.iter().map(|(name, _)| name.as_str()).collect();
-    assert_eq!(names, ["haze.wgsl", "model.wgsl"]);
-    for (name, source) in files {
-        test_gpu::validate_wgsl(&name, &source);
-    }
 }
 
 #[test]
@@ -226,7 +216,7 @@ fn a_skinned_model_is_drawn_where_its_joints_put_it() {
                 renderer.draw(pass, 0, &gpu, &batch)
             });
             let draw = &instance.draws()[0];
-            let points = crate::deformed(
+            let points = tomori_assets::deformed(
                 &model.meshes[0].primitives[0],
                 draw.joints.as_ref().unwrap(),
                 draw.world,
@@ -284,8 +274,8 @@ fn instances_are_drawn_together_and_hidden_nodes_and_what_lies_outside_the_revea
         // A square that is not skinned, with no normals, so that each triangle is lit by its own, and two materials.
         let square = Model::built(
             vec![
-                crate::Node::new("square", Transform::IDENTITY).with_mesh(0),
-                crate::Node::new(
+                tomori_assets::Node::new("square", Transform::IDENTITY).with_mesh(0),
+                tomori_assets::Node::new(
                     "lid",
                     Transform::new(Vec3::Y * 0.5, Quat::IDENTITY, Vec3::ONE),
                 )
@@ -293,10 +283,10 @@ fn instances_are_drawn_together_and_hidden_nodes_and_what_lies_outside_the_revea
             ],
             vec![0, 1],
             vec![
-                crate::Mesh::new(
+                tomori_assets::Mesh::new(
                     "square",
                     vec![
-                        crate::Primitive::new(
+                        tomori_assets::Primitive::new(
                             vec![
                                 Vec3::ZERO,
                                 Vec3::X * 0.5,
@@ -310,17 +300,17 @@ fn instances_are_drawn_together_and_hidden_nodes_and_what_lies_outside_the_revea
                         .with_material(0),
                     ],
                 ),
-                crate::Mesh::new(
+                tomori_assets::Mesh::new(
                     "lid",
-                    vec![crate::Primitive::new(
+                    vec![tomori_assets::Primitive::new(
                         vec![Vec3::ZERO, Vec3::X * 0.5, Vec3::Y * 0.1],
                         vec![Vec3::Z; 3],
                         vec![0, 1, 2],
                     )],
                 ),
             ],
-            vec![crate::Material::new("glow", Vec4::ONE).with_emissive(Vec3::splat(0.2))],
-            &crate::Limits::default(),
+            vec![tomori_assets::Material::new("glow", Vec4::ONE).with_emissive(Vec3::splat(0.2))],
+            &tomori_assets::Limits::default(),
         )
         .unwrap();
         let model = Arc::new(square);
@@ -403,10 +393,10 @@ fn instances_are_drawn_together_and_hidden_nodes_and_what_lies_outside_the_revea
 
 #[test]
 fn a_texture_s_mipmaps_average_it_down_to_a_texel() {
-    let texture = Texture {
-        width: 3,
-        height: 2,
-        pixels: [
+    let texture = Texture::new(
+        3,
+        2,
+        [
             [255, 255, 255, 255],
             [0, 0, 0, 255],
             [255, 255, 255, 0],
@@ -415,7 +405,7 @@ fn a_texture_s_mipmaps_average_it_down_to_a_texel() {
             [0, 0, 0, 255],
         ]
         .concat(),
-    };
+    );
     let levels = mipmaps(&texture);
     assert_eq!(
         levels.iter().map(|(w, h, _)| (*w, *h)).collect::<Vec<_>>(),
@@ -431,7 +421,13 @@ fn a_textured_model_read_from_a_file_is_drawn() {
     test_gpu::with(|test_gpu::Gpu { device, queue, .. }| {
         let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
         let renderer = Renderer::new(&device, &queue, wgpu::TextureFormat::Rgba8Unorm, 1);
-        let model = Arc::new(crate::gltf::tests::Glb::arm().read_model());
+        let model = Arc::new(
+            tomori_assets::read(
+                &tomori_assets::testing::Glb::arm().bytes(),
+                &tomori_assets::Limits::default(),
+            )
+            .unwrap(),
+        );
         let gpu = renderer.upload(&device, &queue, &model);
         let mut batch = renderer.batch(&device);
         renderer.place(
@@ -458,8 +454,8 @@ fn a_textured_model_read_from_a_file_is_drawn() {
 /// A model of two primitives: a closed box, a metre on each side about its origin, and an open card beside it, facing
 /// +Z, drawn on both sides.
 fn box_and_card() -> Arc<Model> {
-    let cube = crate::bounds::tests::cuboid(Vec3::splat(-0.5), Vec3::splat(0.5), true);
-    let card = crate::Primitive::new(
+    let cube = tomori_assets::testing::cuboid(Vec3::splat(-0.5), Vec3::splat(0.5), true);
+    let card = tomori_assets::Primitive::new(
         vec![
             Vec3::new(0.7, -0.4, 0.0),
             Vec3::new(1.3, -0.4, 0.0),
@@ -472,11 +468,11 @@ fn box_and_card() -> Arc<Model> {
     assert!(cube.closed() && !card.closed());
     Arc::new(
         Model::built(
-            vec![crate::Node::new("box", Transform::IDENTITY).with_mesh(0)],
+            vec![tomori_assets::Node::new("box", Transform::IDENTITY).with_mesh(0)],
             vec![0],
-            vec![crate::Mesh::new("box", vec![cube, card])],
+            vec![tomori_assets::Mesh::new("box", vec![cube, card])],
             Vec::new(),
-            &crate::Limits::default(),
+            &tomori_assets::Limits::default(),
         )
         .unwrap(),
     )
@@ -559,7 +555,7 @@ fn only_instances_the_eyes_may_see_are_drawn_and_closed_primitives_without_their
         assert_eq!(renderer.cull(&queue, &gpu, &mut batch, None), all);
         assert_eq!(draw(&renderer, &batch), whole);
         // A primitive that may be drawn anywhere, a skin whose weights are not whole, is never culled.
-        let mut loose = crate::pose::tests::arm();
+        let mut loose = tomori_assets::testing::arm();
         loose.meshes[0].primitives[0].weights[1] = [0.25, 0.25, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
         let loose = Arc::new(loose);
         let loose_gpu = renderer.upload(&device, &queue, &loose);
@@ -693,8 +689,8 @@ fn each_piece_is_lit_by_the_lamps_listed_for_it_as_it_is_by_every_lamp() {
         renderer.light(&mut batch, lists.clone());
         renderer.show(&queue, &gpu, &mut batch, &[true, false, true, false]);
         assert_eq!(batch.flat.len(), 2);
-        assert_eq!(batch.flat[0].lamps, crate::gpu::lamps(lists[0].clone()));
-        assert_eq!(batch.flat[1].lamps, crate::gpu::lamps(lists[2].clone()));
+        assert_eq!(batch.flat[0].lamps, super::lamps(lists[0].clone()));
+        assert_eq!(batch.flat[1].lamps, super::lamps(lists[2].clone()));
         assert!(pollster::block_on(scope.pop()).is_none());
     });
 }

@@ -14,6 +14,8 @@ A scenery is made for a `scenery::Target`, built with `Target::new`, which carri
 
 Once a frame, `Scenery::submit` adds what a scenery draws to the renderer's render world, `world`, a re-export of [`tomori-world`](https://crates.io/crates/tomori-world), in its own coordinates and with its bounds, and `Scenery::cull` then draws only what `scenery::Views::seen` says the eyes may see of it; `scenery::Stage` culls a scenery alone, for its tests. A scenery that submits nothing may cull itself against `Views::frustum`, or draw everything.
 
+`models::Renderer::new(device, queue, format, samples)` draws [`tomori-assets`](https://crates.io/crates/tomori-assets) models in an eye's pass with a `Depth32Float` depth buffer. `upload(device, queue, &model)` uploads a model once, as a `GpuModel`, with its textures' mipmaps. Each frame, `place(device, queue, &gpu_model, &mut batch, &instances)` writes every instance's placements and joint matrices into a `Batch` (from `batch(device)`), `set_lighting` sets the scenery's `Lighting` (`Lighting::new(sun_direction, sun, sky, ground)`, `with_haze`, `with_lamp`), `set_reveal` limits drawing to a sphere while a scenery grows, `prepare` sets an eye's camera, and `draw` draws, one draw for every instance of each primitive.
+
 The `test-gpu` feature adds the shared device for offscreen rendering tests and WGSL validation, for other crates' tests; they run on a GPU or on Mesa's lavapipe.
 
 Its interfaces change with the environment framework ([#75](https://github.com/base-rs/tomori/issues/75), [#77](https://github.com/base-rs/tomori/issues/77)).
