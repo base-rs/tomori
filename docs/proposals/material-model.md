@@ -1,6 +1,6 @@
 # Proposal: One Model of Geometry and Materials
 
-Status: **a proposal**, for the maintainer's review, November 2026.  Revised in December 2026 with the maintainer's decisions (section "Decisions"). It refines stages 7, 8 and 10 of `rendering-architecture.md` (approved, #551) and takes precedence over them where they differ. Nothing here is built. It was written against `origin/main` at `b2c841aa` (#566), with step 3's open pull requests #568 to #570 read as they stand.
+Status: **a proposal**, for the maintainer's review, November 2026. Revised in December 2026 with the maintainer's decisions (section "Decisions"). It refines stages 7, 8 and 10 of `rendering-architecture.md` (approved, #551) and takes precedence over them where they differ. Nothing here is built. It was written against `origin/main` at `b2c841aa` (#566), with step 3's open pull requests #568 to #570 read as they stand.
 
 It builds on the render world and its materials (`tomori-world`, `design/rendering.md`, step 2: #563 to #565), the tiers Low, High and Ultra, the content store by digest (`design/content.md`), and step 3's texture generator, KTX2 in ASTC and BC7, and per-face planar projection (#568 to #570).
 
