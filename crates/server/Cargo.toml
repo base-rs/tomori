@@ -96,6 +96,8 @@ tomori-environment = { version = "0.2.0", path = "../environment" }
 # Environments' assets, by digest, read from the program's asset library to serve. See `design/content.md`.
 tomori-assets = { version = "0.2.0", path = "../assets" }
 tomori-backend-opencode = { version = "0.2.0", path = "../backend-opencode", optional = true }
+# Environments' materials, whose census it warns of as they are offered. See `design/rendering.md`.
+tomori-world = { version = "0.2.0", path = "../world" }
 base-http = "0.4.0"
 base-http-client = { version = "0.4.0", features = ["rustls"] }
 base-endpoint = { version = "0.3.0", features = ["rustls"] }

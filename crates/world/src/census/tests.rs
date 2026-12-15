@@ -144,3 +144,56 @@ fn a_census_finds_a_tier_with_too_many_variants_or_a_material_reading_too_much()
         "high reads material 1 8 times a pixel, past its budget of 6"
     );
 }
+
+#[test]
+fn a_server_is_told_of_each_material_dropping_layers_and_of_what_is_over_a_budget() {
+    let layered = |names: &[&str]| {
+        Material::new(Shading::Stylised).with_surface(Surface::Layered {
+            layers: names.iter().copied().map(tiled).collect(),
+            weights: WeightSource::Vertex,
+            transition: Transition::Height { depth: 0.2 },
+        })
+    };
+    let ground = layered(&["earth", "grass", "gravel", "moss", "sand", "snow"]);
+    let shore = layered(&["sand", "shingle", "stone", "moss", "weed"]);
+    let fitting = layered(&["earth", "grass"]);
+    let census = Census::of(&[ground, shore, fitting]);
+    let warnings = census.warnings(&["ground", "shore"]);
+    // Each tier's, the faintest named by their places.
+    assert_eq!(warnings.len(), 6, "{warnings:#?}");
+    assert_eq!(
+        warnings[0],
+        "the material ground drops its faintest layers 5 and 6 in low, past the tier's budget of 4 layers"
+    );
+    assert_eq!(
+        warnings[1],
+        "the material shore drops its faintest layer 5 in low, past the tier's budget of 4 layers"
+    );
+    assert!(warnings[5].ends_with("in ultra, past the tier's budget of 4 layers"));
+    assert_eq!(listed([5, 6, 7].into_iter()), "5, 6 and 7");
+    assert_eq!(listed(std::iter::empty()), "");
+    // What is over a budget, by name, or by place without one.
+    let customs: Vec<Material> = (0..17)
+        .map(|pipeline| Material::new(Shading::Custom(pipeline)))
+        .collect();
+    assert_eq!(
+        Census::of(&customs).warnings(&[]),
+        ["low needs 17 variants, past its budget of 16"]
+    );
+    let unique = crate::UniqueTexture {
+        set: crate::material::UniqueSet(1),
+        textures: vec![
+            [crate::material::Channel::MacroRed; 4],
+            [crate::material::Channel::Occlusion; 4],
+        ],
+    };
+    let reading = Material::new(Shading::Stylised).with_unique(unique);
+    assert_eq!(
+        Census::of(std::slice::from_ref(&reading)).warnings(&["mural"]),
+        ["low reads the material mural 2 times a pixel, past its budget of 1"]
+    );
+    assert_eq!(
+        Census::of(&[reading]).warnings(&[]),
+        ["low reads material 0 2 times a pixel, past its budget of 1"]
+    );
+}

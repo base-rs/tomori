@@ -2,7 +2,7 @@
 // Copyright, 2026, by Samuel Williams.
 
 //! A frame of the material pipeline costs no allocation once its textures have arrived and its variants are compiled:
-//! drawing each material as the world says it in its tier, looking for textures, lighting each piece and showing what
+//! drawing each material as the world says it in its tier, one layer or several blended by their weights, looking for textures, lighting each piece and showing what
 //! the eyes see allocate nothing on the frame's thread. Counted on the test's thread only, so that what wgpu and the test
 //! harness allocate on their own threads meanwhile is not. See `design/rendering.md`.
 use std::alloc::{GlobalAlloc, Layout, System};
@@ -15,7 +15,9 @@ use tomori_assets::{
 };
 use tomori_render::models::{Map, Renderer};
 use tomori_render::test_gpu;
-use tomori_render::world::material::{Coordinates, Input, Layer, Surface, TextureReference};
+use tomori_render::world::material::{
+    Coordinates, Input, Layer, Surface, TextureReference, Transition, WeightSource,
+};
 use tomori_render::world::{Material, Shading, Tier};
 
 /// The system's allocator, counting what each thread allocates.
@@ -88,12 +90,22 @@ fn a_frame_of_the_material_pipeline_allocates_nothing() {
             vec![0, 2, 1],
         )
         .with_material(0);
+        let lawn = Primitive::new(
+            vec![Vec3::ZERO, Vec3::X, Vec3::new(1.0, 0.0, -1.0)],
+            vec![Vec3::Y; 3],
+            vec![0, 1, 2],
+        )
+        .with_layer_weights(vec![vec![Vec4::X, Vec4::Y, Vec4::new(0.5, 0.5, 0.0, 0.0)]])
+        .with_material(1);
         let model = Arc::new(
             Model::built(
                 vec![Node::new("ground", Transform::IDENTITY).with_mesh(0)],
                 vec![0],
-                vec![Mesh::new("ground", vec![ground])],
-                vec![tomori_assets::Material::new("earth", Vec4::ONE)],
+                vec![Mesh::new("ground", vec![ground, lawn])],
+                vec![
+                    tomori_assets::Material::new("earth", Vec4::ONE),
+                    tomori_assets::Material::new("lawn", Vec4::ONE),
+                ],
                 &Limits::default(),
             )
             .unwrap(),
@@ -109,12 +121,19 @@ fn a_frame_of_the_material_pipeline_allocates_nothing() {
                 Vec4::splat(5.0),
             )),
         ));
-        renderer.compile(&device, &gpu, std::slice::from_ref(&earth), Tier::High);
+        let lawn = Material::new(Shading::Stylised).with_surface(Surface::Layered {
+            layers: vec![earth.layer().to_owned(), Layer::DEFAULT],
+            weights: WeightSource::Vertex,
+            transition: Transition::Height { depth: 0.2 },
+        });
+        let materials = [earth.clone(), lawn.clone()];
+        renderer.compile(&device, &gpu, &materials, Tier::High);
         let mut frame = |renderer: &mut Renderer| {
             renderer.poll_textures(&device, &queue, &library);
             renderer.set_material(&device, &queue, &mut gpu, 0, &earth, Tier::High);
-            renderer.light(&mut batch, [[(0, 1.0)]]);
-            renderer.show(&queue, &gpu, &mut batch, &[true]);
+            renderer.set_material(&device, &queue, &mut gpu, 1, &lawn, Tier::High);
+            renderer.light(&mut batch, [[(0, 1.0)], [(0, 1.0)]]);
+            renderer.show(&queue, &gpu, &mut batch, &[true, true]);
         };
         // Its texture arrives, and it is drawn with it.
         while !renderer.textures_settled() {

@@ -83,7 +83,7 @@ pub(super) fn laid(
     };
     let mean = Vec3::from_array(surface.flat);
     let color = Input::Texture(TextureInput {
-        texture: TextureReference::new(digest(textures::Map::Colour), mean.extend(1.0)),
+        texture: TextureReference::new(digest(textures::Map::Colour), mean.extend(surface.height)),
         coordinates,
         scale: metres,
         variation,
@@ -137,10 +137,11 @@ mod tests {
             let color = layer.base_color.read().expect("a textured base colour");
             let normal = layer.normal.read().expect("a textured normal map");
             assert_eq!(color.coordinates, normal.coordinates);
-            // Its mean times its factor exactly white, as Low draws it.
+            // Its mean times its factor exactly white, as Low draws it; its alpha its mean height.
+            assert_eq!(color.texture.mean.w, surface.height);
             assert_eq!(
-                color.texture.mean * color.factor,
-                Vec4::ONE,
+                (color.texture.mean * color.factor).truncate(),
+                Vec3::ONE,
                 "{}",
                 surface.name
             );

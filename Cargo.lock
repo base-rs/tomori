@@ -4515,6 +4515,7 @@ dependencies = [
  "tomori-protocol",
  "tomori-security",
  "tomori-speech",
+ "tomori-world",
 ]
 
 [[package]]

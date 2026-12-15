@@ -10,13 +10,14 @@ fn fnv(bytes: &[u8]) -> u64 {
     })
 }
 
-/// The mean absolute difference, per channel, between the texels of column or row `a` and `b` of level 0.
-fn difference(chain: &Chain, pairs: impl Iterator<Item = (usize, usize)>) -> f32 {
-    let texels = &chain.levels[0];
+/// The mean absolute difference, per channel, alpha among them, between the texels `a` and `b` of each pair, of level
+/// `level`.
+fn difference(chain: &Chain, level: usize, pairs: impl Iterator<Item = (usize, usize)>) -> f32 {
+    let texels = &chain.levels[level];
     let mut sum = 0u64;
     let mut count = 0u64;
     for (a, b) in pairs {
-        for channel in 0..3 {
+        for channel in 0..4 {
             sum += u64::from(texels[a * 4 + channel].abs_diff(texels[b * 4 + channel]));
             count += 1;
         }
@@ -51,9 +52,12 @@ fn a_recipe_makes_the_same_bytes_every_time_and_another_seed_others() {
     assert_eq!(
         pinned,
         [
-            0x8b78_9582_6e78_660e,
-            0x8c9a_e856_b5fe_7241,
-            0xb01a_53cf_13df_afb6
+            0x8fe6_5cf0_0056_4754,
+            0xf746_9b57_827d_96ed,
+            0xa49b_6161_3c52_a1e5,
+            0xbf5a_f141_d0c2_4f4d,
+            0x2aa1_11fe_f370_7c5d,
+            0x5551_4c86_971d_0cf8
         ],
         "{pinned:x?}"
     );
@@ -69,10 +73,22 @@ fn a_tile_shows_no_edge_where_it_meets_itself() {
             // How much each column differs from the next, the last from the first where the tile meets itself, and each
             // row from the next likewise.
             let columns: Vec<f32> = (0..size)
-                .map(|x| difference(chain, (0..size).map(|y| (at(x, y), at((x + 1) % size, y)))))
+                .map(|x| {
+                    difference(
+                        chain,
+                        0,
+                        (0..size).map(|y| (at(x, y), at((x + 1) % size, y))),
+                    )
+                })
                 .collect();
             let rows: Vec<f32> = (0..size)
-                .map(|y| difference(chain, (0..size).map(|x| (at(x, y), at(x, (y + 1) % size)))))
+                .map(|y| {
+                    difference(
+                        chain,
+                        0,
+                        (0..size).map(|x| (at(x, y), at(x, (y + 1) % size))),
+                    )
+                })
                 .collect();
             for (lines, name) in [(columns, "across"), (rows, "down")] {
                 // The edge is a line like the others: no further from its neighbour than the furthest of the rest.
@@ -84,12 +100,24 @@ fn a_tile_shows_no_edge_where_it_meets_itself() {
                 );
             }
             // Lines half a tile apart differ as neighbours do not, across or, for bark, whose fibres run down, down: the
-            // test would see an edge.
-            let far = difference(chain, (0..size).map(|y| (at(size / 2, y), at(0, y))))
-                / difference(chain, (0..size).map(|y| (at(0, y), at(1, y))));
-            let far_down = difference(chain, (0..size).map(|x| (at(x, size / 2), at(x, 0))))
-                / difference(chain, (0..size).map(|x| (at(x, 0), at(x, 1))));
-            assert!(far.max(far_down) > 1.5, "{surface:?} {far} {far_down}");
+            // test would see an edge. Seen whole, or at a sixteenth of its size, where the grass's blades, finer than its
+            // texels here, are averaged into its patches.
+            let ratios = |level: usize| {
+                let side = size >> level;
+                let at = |x: usize, y: usize| y * side + x;
+                let far = difference(chain, level, (0..side).map(|y| (at(side / 2, y), at(0, y))))
+                    / difference(chain, level, (0..side).map(|y| (at(0, y), at(1, y))));
+                let far_down =
+                    difference(chain, level, (0..side).map(|x| (at(x, side / 2), at(x, 0))))
+                        / difference(chain, level, (0..side).map(|x| (at(x, 0), at(x, 1))));
+                far.max(far_down)
+            };
+            let (far, far_down) = (ratios(0), ratios(4));
+            // Not of the grass's, the gravel's and the moss's, even and fine all over, so that no line of them differs from its
+            // neighbour much less than from any other: their edge is checked by its neighbours' alone.
+            if [Surface::Earth, Surface::Stone, Surface::Bark].contains(&surface) {
+                assert!(far.max(far_down) > 1.5, "{surface:?} {far} {far_down}");
+            }
         }
     }
 }
@@ -106,9 +134,27 @@ fn every_level_is_made_down_to_one_texel_in_linear_light() {
                 ((64 >> level).max(1), (64 >> level).max(1))
             );
             assert_eq!(bytes.len(), (width * height * 4) as usize);
-            assert!(bytes.chunks(4).all(|texel| texel[3] == 255));
         }
     }
+    // A normal map is opaque at every level; a base colour's alpha is its height, varying at the first level and its
+    // mean at the last.
+    assert!(
+        set.normal
+            .levels
+            .iter()
+            .flatten()
+            .skip(3)
+            .step_by(4)
+            .all(|alpha| *alpha == 255)
+    );
+    let heights: Vec<u8> = set.color.levels[0]
+        .iter()
+        .skip(3)
+        .step_by(4)
+        .copied()
+        .collect();
+    assert!(heights.iter().max().unwrap() - heights.iter().min().unwrap() > 60);
+    assert!((f32::from(set.color.levels[6][3]) / 255.0 - set.height).abs() < 0.01);
     // The last level is the mean of the first, in linear light, as the flat colour is.
     let last = &set.color.levels[6];
     for channel in 0..3 {
@@ -195,18 +241,56 @@ fn a_ktx2_file_is_read_by_another_reader_and_its_blocks_by_other_decoders() {
                         let (x, y) = (bx * 4 + texel as u32 % 4, by * 4 + texel as u32 / 4);
                         if x < width && y < height {
                             let at = ((y * width + x) * 4) as usize;
-                            for channel in 0..3 {
+                            for channel in 0..4 {
                                 error += u64::from(got[channel].abs_diff(source[at + channel]));
                             }
                         }
                     }
                 }
-                let mean = error as f32 / (width * height * 3) as f32;
+                let mean = error as f32 / (width * height * 4) as f32;
                 assert!(mean < 3.0, "{format:?} {srgb} level {index}: {mean}");
             }
         }
     }
     assert_eq!(Format::ALL.map(Format::name), ["astc", "bc7"]);
+}
+
+/// The ground's layers stand as they meet: gravel's stones and the grass's blades above the earth's hollows, the earth's
+/// pebbles above its own mottle, each varying enough across its tile that one layer gives way to another in its hollows
+/// first, rather than all at once.
+#[test]
+fn each_surface_s_height_varies_and_the_ground_s_layers_stand_as_they_meet() {
+    let height = |surface: Surface| {
+        let set = Recipe::new(surface, 256, 1).generate();
+        let heights: Vec<f32> = set.color.levels[0]
+            .iter()
+            .skip(3)
+            .step_by(4)
+            .map(|alpha| f32::from(*alpha) / 255.0)
+            .collect();
+        let mean = heights.iter().sum::<f32>() / heights.len() as f32;
+        let spread = (heights
+            .iter()
+            .map(|height| (height - mean).powi(2))
+            .sum::<f32>()
+            / heights.len() as f32)
+            .sqrt();
+        assert!((mean - set.height).abs() < 1e-3, "{surface:?}");
+        (mean, spread)
+    };
+    let [earth, stone, bark, grass, gravel, moss] = Surface::ALL.map(height);
+    for (surface, (mean, spread)) in Surface::ALL
+        .into_iter()
+        .zip([earth, stone, bark, grass, gravel, moss])
+    {
+        assert!((0.1..0.8).contains(&mean), "{surface:?} {mean}");
+        assert!(spread > 0.04, "{surface:?} {spread}");
+    }
+    assert!(
+        gravel.0 > earth.0 && grass.0 > earth.0 && moss.0 > earth.0,
+        "{earth:?} {grass:?} {gravel:?} {moss:?}"
+    );
+    assert!(stone.0 > 0.0 && bark.0 > 0.0);
 }
 
 #[test]
