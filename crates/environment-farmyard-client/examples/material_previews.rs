@@ -2,8 +2,9 @@
 // Copyright, 2026, by Samuel Williams.
 
 //! Pictures of the farmyard's surfaces for review: the arrival, the trail's third station, the campsite, the upper
-//! terrace and the waterfall rock, each through a Quest 3's left eye at a little over half its size, and close-ups of the
-//! yard's earth, the waterfall rock, the campsite's clearing by the fire and a podocarp's trunk, drawn in the tier
+//! terrace, the waterfall rock and the meadow before the gate, wide, each through a Quest 3's left eye at a little over
+//! half its size, and close-ups of the yard's earth, the waterfall rock, the campsite's clearing by the fire, a
+//! podocarp's trunk and the trail's edge where it meets the meadow, drawn in the tier
 //! `TOMORI_TIER` names, High by default, with its clock held still; only those `TOMORI_PREVIEWS` names, separated by
 //! commas, if it names any. Run on a desktop GPU, not on CI's lavapipe, with what each picture's path starts with and,
 //! optionally, what its name is followed by; each picture is written as the two about its name, then `.png`.
@@ -78,13 +79,31 @@ fn viewpoints() -> Vec<(&'static str, Vec3, f32)> {
         ),
         ("terrace", terrace, heading(terrace, layout::UPPER_FALLS)),
         ("waterfall-rock", pool_edge, heading(pool_edge, rock)),
+        // Across the meadow in front of the gate, along the trail, to judge the ground's repeats from 10 m and more.
+        (
+            "wide",
+            Vec3::new(-1.5, 1.6, 4.2),
+            heading(Vec3::new(-1.5, 1.6, 4.2), Vec3::new(10.0, 0.0, 9.0)),
+        ),
     ]
 }
 
 /// The close-ups, each its name, where the eye is and what it looks at: the yard's earth before the arrival, looking
-/// down; the waterfall rock; the campsite's clearing beside the fire; and the podocarp with the most room before it
-/// towards the yard.
+/// down; the waterfall rock; the campsite's clearing beside the fire; the podocarp with the most room before it towards
+/// the yard; and the trail's edge where it meets the meadow, away from the yard and its clearings.
 fn close_ups() -> Vec<(&'static str, Vec3, Vec3)> {
+    let (edge_point, _, outward) = (0..trail::centreline().len())
+        .map(trail::frame)
+        .find(|(point, _, outward)| {
+            let beside = *point + *outward * 2.0;
+            layout::FENCE.distance(beside) > 2.5
+                && trail::clearings()
+                    .iter()
+                    .all(|(middle, radius)| beside.distance(*middle) > radius + 3.0)
+                && layout::nearest_river(beside).1 > 4.0
+        })
+        .expect("the trail's edge beside the meadow");
+    let on_ground = |point: glam::Vec2, height: f32| Vec3::new(point.x, height, point.y);
     let arrival = Vec3::new(layout::ARRIVAL.x, 0.0, layout::ARRIVAL.z);
     let rock = layout::WATERFALL_ROCK;
     let fire = campsite::FIRE;
@@ -118,6 +137,11 @@ fn close_ups() -> Vec<(&'static str, Vec3, Vec3)> {
             fire + Vec3::new(0.2, 0.0, 0.1),
         ),
         ("close-trunk", trunk, target),
+        (
+            "close-edge",
+            on_ground(edge_point + outward * 1.9, 1.1),
+            on_ground(edge_point + outward * 0.55, 0.0),
+        ),
     ]
 }
 

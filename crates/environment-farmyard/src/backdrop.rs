@@ -1158,23 +1158,21 @@ pub fn stone() -> Model {
     let mut shapes = Shapes::new();
     let (lower, upper, top) = stone_rings();
     let middle = Vec3::Y * 0.05;
-    for side in 0..5 {
-        let next = (side + 1) % 5;
-        let shade = 0.85 + scatter(side as u32 + 820) * 0.3;
-        for (corners, light) in [
-            ([lower[side], lower[next], upper[side]], 1.0),
-            ([lower[next], upper[next], upper[side]], 0.93),
-            ([upper[side], upper[next], top], 1.1),
-        ] {
-            let outward = corners.iter().copied().sum::<Vec3>() / 3.0 - middle;
-            facing(
-                &mut shapes,
-                &corners,
-                outward,
-                colors::STONE * shade * light,
-            );
+    // Unwrapped, so that its stone runs on over its edges.
+    shapes.unwrapped(|shapes| {
+        for side in 0..5 {
+            let next = (side + 1) % 5;
+            let shade = 0.85 + scatter(side as u32 + 820) * 0.3;
+            for (corners, light) in [
+                ([lower[side], lower[next], upper[side]], 1.0),
+                ([lower[next], upper[next], upper[side]], 0.93),
+                ([upper[side], upper[next], top], 1.1),
+            ] {
+                let outward = corners.iter().copied().sum::<Vec3>() / 3.0 - middle;
+                facing(shapes, &corners, outward, colors::STONE * shade * light);
+            }
         }
-    }
+    });
     built_of("stone", shapes, STONE)
 }
 
@@ -1216,25 +1214,28 @@ pub fn rock() -> Model {
         })
         .collect();
     let centre = Vec3::new(middle.x, 0.0, middle.z);
-    for pair in rings.windows(2) {
-        for side in 0..ROCK_SIDES {
-            let next = (side + 1) % ROCK_SIDES;
-            let shade = 0.9 + scatter(side as u32 + 8700) * 0.25;
-            for corners in [
-                [pair[0][side], pair[0][next], pair[1][side]],
-                [pair[0][next], pair[1][next], pair[1][side]],
-            ] {
-                let outward = corners.iter().copied().sum::<Vec3>() / 3.0 - centre;
-                let outward = Vec3::new(outward.x, 0.0, outward.z);
-                facing(&mut shapes, &corners, outward, colors::STONE * 0.75 * shade);
+    // Unwrapped, so that its stone runs on over its edges, its top a chart of its own.
+    shapes.unwrapped(|shapes| {
+        for pair in rings.windows(2) {
+            for side in 0..ROCK_SIDES {
+                let next = (side + 1) % ROCK_SIDES;
+                let shade = 0.9 + scatter(side as u32 + 8700) * 0.25;
+                for corners in [
+                    [pair[0][side], pair[0][next], pair[1][side]],
+                    [pair[0][next], pair[1][next], pair[1][side]],
+                ] {
+                    let outward = corners.iter().copied().sum::<Vec3>() / 3.0 - centre;
+                    let outward = Vec3::new(outward.x, 0.0, outward.z);
+                    facing(shapes, &corners, outward, colors::STONE * 0.75 * shade);
+                }
             }
         }
-    }
-    // Its top, flat, from its middle, so that it is a floor however its edge turns.
-    for side in 0..ROCK_SIDES {
-        let corners = [middle, rings[2][side], rings[2][(side + 1) % ROCK_SIDES]];
-        facing(&mut shapes, &corners, Vec3::Y, colors::STONE * 1.1);
-    }
+        // Its top, flat, from its middle, so that it is a floor however its edge turns.
+        for side in 0..ROCK_SIDES {
+            let corners = [middle, rings[2][side], rings[2][(side + 1) % ROCK_SIDES]];
+            facing(shapes, &corners, Vec3::Y, colors::STONE * 1.1);
+        }
+    });
     built_of("rock", shapes, STONE)
 }
 

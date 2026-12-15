@@ -32,6 +32,8 @@ tomori-physics = { version = "0.2.0", path = "../physics", default-features = fa
 # The clusters of workers at the trail's and the campsite's anchors, which the tree ferns keep clear of, and the poses of
 # the presence its server side is told.
 tomori-protocol = { version = "0.2.0", path = "../protocol" }
+# Its textured materials as the material model describes them, which its clients draw and its server declares.
+tomori-world = { version = "0.2.0", path = "../world" }
 # The surfaces' textures, which only a server generates.
 tomori-texture-generator = { version = "0.2.0", path = "../texture-generator", optional = true }
 

@@ -23,7 +23,7 @@ use tomori_physics::{Body, Placement, Settings, Static, Water};
 
 use crate::backdrop::{self, facing};
 use crate::layout;
-use crate::props::{EARTH, STONE, palette, scatter};
+use crate::props::{GROUND, STONE, palette, scatter};
 use crate::shapes::Shapes;
 use crate::trail;
 
@@ -1095,13 +1095,11 @@ pub mod colors {
 const EMBERS: usize = 1;
 
 fn materials() -> Vec<Material> {
-    let mut materials = vec![
-        Material::new("plain", glam::Vec4::ONE),
-        Material::new("embers", glam::Vec4::new(0.5, 0.2, 0.06, 1.0))
-            .with_emissive(colors::EMBER * 1.2),
-    ];
-    // The clearing's earth and the fire ring's stone, at the yard's numbers for them.
-    materials.extend(crate::props::materials().drain(EARTH..=STONE));
+    // The yard's, at its numbers for them, the clearing's ground and the fire ring's stone among them, the embers in
+    // place of its lantern's glass.
+    let mut materials = crate::props::materials();
+    materials[EMBERS] = Material::new("embers", glam::Vec4::new(0.5, 0.2, 0.06, 1.0))
+        .with_emissive(colors::EMBER * 1.2);
     materials
 }
 
@@ -1210,7 +1208,11 @@ fn build(shapes: &mut Shapes, embers: &mut Shapes) {
     // The clearing, beneath the trail's track where it meets it, and above the ground as drawn where it rises.
     let edge = clearing();
     let middle = Vec3::new(FIRE.x, lift, FIRE.z);
-    shapes.material(EARTH, |shapes| shapes.fan(middle, &edge, colors::CLEARING));
+    shapes.material(GROUND, |shapes| {
+        shapes.layered(crate::ground::COLORS[0], crate::ground::weights, |shapes| {
+            shapes.fan(middle, &edge, colors::CLEARING)
+        })
+    });
     shapes.disc(
         Vec3::new(FIRE.x, lift + 0.004, FIRE.z),
         PIT - 0.04,
@@ -1225,14 +1227,17 @@ fn build(shapes: &mut Shapes, embers: &mut Shapes) {
         let at = pit_middle(stone);
         let color = colors::STONE * (0.85 + scatter(stone + 9840) * 0.3);
         let middle = at + Vec3::Y * (height * 0.5);
+        // Each stone unwrapped, so that its stone runs on over its edges.
         shapes.material(STONE, |shapes| {
-            for side in 0..sides {
-                let next = (side + 1) % sides;
-                let corners = [base[side], base[next], top[next], top[side]];
-                let outward = corners.iter().copied().sum::<Vec3>() / 4.0 - middle;
-                facing(shapes, &corners, outward, color * 0.85);
-            }
-            facing(shapes, &top, Vec3::Y, color);
+            shapes.unwrapped(|shapes| {
+                for side in 0..sides {
+                    let next = (side + 1) % sides;
+                    let corners = [base[side], base[next], top[next], top[side]];
+                    let outward = corners.iter().copied().sum::<Vec3>() / 4.0 - middle;
+                    facing(shapes, &corners, outward, color * 0.85);
+                }
+                facing(shapes, &top, Vec3::Y, color);
+            });
         });
     }
     // The bonfire: five logs leaning together over the embers, their feet on the ash, charred towards the middle, and

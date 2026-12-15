@@ -4261,6 +4261,7 @@ dependencies = [
  "tomori-physics",
  "tomori-protocol",
  "tomori-texture-generator",
+ "tomori-world",
 ]
 
 [[package]]

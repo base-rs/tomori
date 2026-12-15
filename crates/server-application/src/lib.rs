@@ -7,7 +7,7 @@ use tomori_server::{Builder, Environment, Server};
 /// The label clients show for the Minimal grid.
 pub const GRID_LABEL: &str = "Grid";
 
-/// Tomori's own server: Tomori's own backends, and Sky, first, so that a space whose creator names none is bound to it, then the Minimal grid, labelled Grid, and the farmyard, with its server side, which runs each space's flock and the campsite's marshmallow sticks, its noticeboard, a projection wall of its own and its status wall, where participants arrive in it and where the agent's home is, its trail's stations and viewpoints and its campsite, its walkable ground, the navmesh its clients walk on, its chicken, served by digest to clients that present it, with its author's attribution, and its surfaces' textures, earth, stone and bark, generated as the server first reads them and served by digest, from `tomori-environment-farmyard`, each at the identifier and version its crate gives, which Tomori's own app presents it by too; and `--github-repository`, from `tomori-environment-github-server`, which offers the GitHub environment's prototype after them when the command line names a repository.
+/// Tomori's own server: Tomori's own backends, and Sky, first, so that a space whose creator names none is bound to it, then the Minimal grid, labelled Grid, and the farmyard, with its server side, which runs each space's flock and the campsite's marshmallow sticks, its noticeboard, a projection wall of its own and its status wall, where participants arrive in it and where the agent's home is, its trail's stations and viewpoints and its campsite, its walkable ground, the navmesh its clients walk on, its chicken, served by digest to clients that present it, with its author's attribution, its surfaces' textures, earth, stone, bark, grass, gravel and moss, generated as the server first reads them and served by digest, and its textured materials, whose census it warns of, from `tomori-environment-farmyard`, each at the identifier and version its crate gives, which Tomori's own app presents it by too; and `--github-repository`, from `tomori-environment-github-server`, which offers the GitHub environment's prototype after them when the command line names a repository.
 ///
 /// ```
 /// let builder = tomori_server_application::builder();
@@ -20,8 +20,12 @@ pub const GRID_LABEL: &str = "Grid";
 /// let served = builder.environments()[2].assets();
 /// assert_eq!(served[0].reference(), &tomori_environment_farmyard::chicken::asset());
 /// // Then each surface's base colour and normal map, in ASTC and in BC7.
-/// assert_eq!(served.len(), 13);
+/// assert_eq!(served.len(), 25);
 /// assert!(served[1..].iter().all(|asset| asset.kind() == tomori_protocol::ContentKind::Texture));
+/// // And its textured materials, the ground's of four layers among them.
+/// let materials = builder.environments()[2].materials();
+/// assert_eq!(materials.len(), 5);
+/// assert_eq!(materials[4].1.surface.layers().len(), 4);
 /// ```
 pub fn builder() -> Builder {
     // The chicken is read from the program's library, to which the farmyard's crate adds it, as the farmyard is
@@ -51,6 +55,12 @@ pub fn builder() -> Builder {
     let textures = tomori_environment_farmyard::textures::assets()
         .map(|asset| tomori_server::ServedAsset::new(asset, tomori_protocol::ContentKind::Texture));
     let farmyard = textures.fold(farmyard, Environment::with_asset);
+    // Its textured materials, which the server warns of should a tier draw less of one than it declares.
+    let farmyard = tomori_environment_farmyard::materials::described("astc")
+        .into_iter()
+        .fold(farmyard, |farmyard, (name, material)| {
+            farmyard.with_material(name, material)
+        });
     let farmyard = farmyard_trail()
         .into_iter()
         .chain([farmyard_campsite()])

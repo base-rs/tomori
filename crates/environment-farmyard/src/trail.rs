@@ -624,12 +624,15 @@ fn track(shapes: &mut Shapes, points: &[(Vec2, Vec2)]) {
         } else {
             colors::EDGE
         };
-        shapes.material(crate::props::EARTH, |shapes| {
-            if (1..=3).contains(&strip) {
-                shapes.ground(|shapes| facing(shapes, &corners, Vec3::Y, color));
-            } else {
-                facing(shapes, &corners, Vec3::Y, color);
-            }
+        // Earth, of the ground's layers, as the ground's rules weigh it, grass on its verges.
+        shapes.material(crate::props::GROUND, |shapes| {
+            shapes.layered(crate::ground::COLORS[0], crate::ground::weights, |shapes| {
+                if (1..=3).contains(&strip) {
+                    shapes.ground(|shapes| facing(shapes, &corners, Vec3::Y, color));
+                } else {
+                    facing(shapes, &corners, Vec3::Y, color);
+                }
+            });
         });
     }
 }
@@ -790,14 +793,16 @@ fn shapes() -> Shapes {
     }
     // The clearings, a little below the track where they meet it.
     for (middle, radius) in clearings() {
-        shapes.material(crate::props::EARTH, |shapes| {
-            shapes.ground(|shapes| {
-                shapes.disc(
-                    Vec3::new(middle.x, CLEARING_HEIGHT, middle.y),
-                    radius,
-                    9,
-                    colors::CLEARING,
-                )
+        shapes.material(crate::props::GROUND, |shapes| {
+            shapes.layered(crate::ground::COLORS[0], crate::ground::weights, |shapes| {
+                shapes.ground(|shapes| {
+                    shapes.disc(
+                        Vec3::new(middle.x, CLEARING_HEIGHT, middle.y),
+                        radius,
+                        9,
+                        colors::CLEARING,
+                    )
+                })
             })
         });
     }

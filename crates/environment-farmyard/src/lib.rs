@@ -31,7 +31,9 @@ pub mod controller;
 pub mod coop;
 pub mod ferns;
 pub mod flock;
+pub mod ground;
 pub mod layout;
+pub mod materials;
 pub mod props;
 pub mod random;
 mod shapes;
@@ -40,6 +42,7 @@ pub mod side;
 pub mod terrace;
 pub mod textures;
 pub mod trail;
+pub mod unwrap;
 pub mod walkable;
 pub mod workbench;
 

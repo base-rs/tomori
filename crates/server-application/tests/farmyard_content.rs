@@ -52,7 +52,7 @@ fn a_client_presenting_the_farmyard_fetches_its_chicken_and_textures_by_digest_a
     }
     client.close();
     // Only those it samples.
-    assert_eq!((astc.len(), bc7.len()), (6, 6));
+    assert_eq!((astc.len(), bc7.len()), (12, 12));
     assert!(!bc7.iter().any(|asset| cache.contains(&asset.digest())));
     // Loaded from what was fetched alone, as the server and every client load it.
     let library = Library::default();
