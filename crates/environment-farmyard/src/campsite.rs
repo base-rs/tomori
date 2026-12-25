@@ -23,7 +23,7 @@ use tomori_physics::{Body, Placement, Settings, Static, Water};
 
 use crate::backdrop::{self, facing};
 use crate::layout;
-use crate::props::{palette, scatter};
+use crate::props::{EARTH, STONE, palette, scatter};
 use crate::shapes::Shapes;
 use crate::trail;
 
@@ -1091,15 +1091,18 @@ pub mod colors {
     pub const EMBER: Vec3 = Vec3::new(1.0, 0.36, 0.08);
 }
 
-/// The campsite's materials: its plain one, lit, and the embers', glowing.
+/// The campsite's materials: its plain one, lit, the embers', glowing, then the clearing's earth and the fire ring's stone.
 const EMBERS: usize = 1;
 
 fn materials() -> Vec<Material> {
-    vec![
+    let mut materials = vec![
         Material::new("plain", glam::Vec4::ONE),
         Material::new("embers", glam::Vec4::new(0.5, 0.2, 0.06, 1.0))
             .with_emissive(colors::EMBER * 1.2),
-    ]
+    ];
+    // The clearing's earth and the fire ring's stone, at the yard's numbers for them.
+    materials.extend(crate::props::materials().drain(EARTH..=STONE));
+    materials
 }
 
 /// A log of `sides` sides from `from` to `to`, of `radius`, in `color` with its ends cut in `ends`.
@@ -1200,17 +1203,14 @@ fn bonfire() -> Vec<[Vec3; 2]> {
     logs
 }
 
-/// The campsite's clearing, the fire's ring of stones, the ash in its pit, the second log seat and its chocks, and the
+/// The campsite's clearing, of earth, the fire's ring of stones, of stone, the ash in its pit, the second log seat and its chocks, and the
 /// logs of the bonfire, the charred and the plain, in `shapes`, and its embers, which glow, in `embers`.
 fn build(shapes: &mut Shapes, embers: &mut Shapes) {
     let lift = trail::CLEARING_HEIGHT;
     // The clearing, beneath the trail's track where it meets it, and above the ground as drawn where it rises.
     let edge = clearing();
     let middle = Vec3::new(FIRE.x, lift, FIRE.z);
-    for index in 0..edge.len() {
-        let corners = [middle, edge[index], edge[(index + 1) % edge.len()]];
-        facing(shapes, &corners, Vec3::Y, colors::CLEARING);
-    }
+    shapes.material(EARTH, |shapes| shapes.fan(middle, &edge, colors::CLEARING));
     shapes.disc(
         Vec3::new(FIRE.x, lift + 0.004, FIRE.z),
         PIT - 0.04,
@@ -1225,13 +1225,15 @@ fn build(shapes: &mut Shapes, embers: &mut Shapes) {
         let at = pit_middle(stone);
         let color = colors::STONE * (0.85 + scatter(stone + 9840) * 0.3);
         let middle = at + Vec3::Y * (height * 0.5);
-        for side in 0..sides {
-            let next = (side + 1) % sides;
-            let corners = [base[side], base[next], top[next], top[side]];
-            let outward = corners.iter().copied().sum::<Vec3>() / 4.0 - middle;
-            facing(shapes, &corners, outward, color * 0.85);
-        }
-        facing(shapes, &top, Vec3::Y, color);
+        shapes.material(STONE, |shapes| {
+            for side in 0..sides {
+                let next = (side + 1) % sides;
+                let corners = [base[side], base[next], top[next], top[side]];
+                let outward = corners.iter().copied().sum::<Vec3>() / 4.0 - middle;
+                facing(shapes, &corners, outward, color * 0.85);
+            }
+            facing(shapes, &top, Vec3::Y, color);
+        });
     }
     // The bonfire: five logs leaning together over the embers, their feet on the ash, charred towards the middle, and
     // two laid across beneath them, burning through.
@@ -1300,7 +1302,7 @@ pub fn model() -> Model {
         ],
         vec![0, 1],
         vec![
-            Mesh::new("campsite", vec![shapes.primitive(0)]),
+            Mesh::new("campsite", shapes.primitives(0)),
             Mesh::new("embers", vec![embers.primitive(EMBERS)]),
         ],
         materials(),
