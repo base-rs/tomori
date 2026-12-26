@@ -50,7 +50,8 @@ required-features = ["test-gpu"]
 name = "avatar"
 required-features = ["test-gpu"]
 
-# A frame of the material pipeline allocates nothing, counted on the shared test device.
+# A frame of the material pipeline allocates nothing, counted on the shared test device with an allocator of its own,
+# which is its whole binary's.
 [[test]]
 name = "material_allocations"
 required-features = ["test-gpu"]

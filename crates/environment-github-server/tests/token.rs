@@ -7,7 +7,8 @@ use std::process::Command;
 
 use tomori_environment_github_server::Token;
 
-const TOKEN: &str = "ghp_FAKETOKENFORTESTS0123456789";
+mod support;
+use support::TOKEN;
 
 #[test]
 fn a_token_is_found_with_a_command_whose_failures_never_show_it() {

@@ -10,28 +10,9 @@ readme = "readme.md"
 keywords = ["tomori", "agents", "xr", "server", "speech"]
 categories = ["network-programming"]
 
+# Every suite drives the server through `test_support`, which the scripted backend's feature builds.
 [[test]]
-name = "connection"
-required-features = ["fake"]
-
-[[test]]
-name = "content"
-required-features = ["fake"]
-
-[[test]]
-name = "counts"
-required-features = ["fake"]
-
-[[test]]
-name = "limits"
-required-features = ["fake"]
-
-[[test]]
-name = "spaces"
-required-features = ["fake"]
-
-[[test]]
-name = "security"
+name = "mcp"
 required-features = ["fake"]
 
 [[test]]
@@ -39,40 +20,14 @@ name = "pairing"
 required-features = ["fake"]
 
 [[test]]
+name = "spaces"
+required-features = ["fake"]
+
+# What pairing writes where others may read it, in a binary of its own: it reads every line its process logs for any
+# trace of a code, which another test's lines could hold by chance.
+[[test]]
 name = "pairing_output"
 required-features = ["fake"]
-
-[[test]]
-name = "knocking"
-required-features = ["fake"]
-
-[[test]]
-name = "persistence"
-required-features = ["fake"]
-
-[[test]]
-name = "instructions"
-required-features = ["fake"]
-
-[[test]]
-name = "mcp"
-required-features = ["fake"]
-
-[[test]]
-name = "workspaces"
-required-features = ["fake"]
-
-[[test]]
-name = "server_sides"
-required-features = ["fake"]
-
-[[test]]
-name = "environment_versions"
-required-features = ["fake"]
-
-[[test]]
-name = "speech"
-required-features = ["fake", "speech"]
 
 [features]
 default = ["fake", "highlight", "opencode", "speech"]

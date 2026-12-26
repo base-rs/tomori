@@ -18,7 +18,8 @@ use tomori_server::fake::FAKE_BACKEND_NAME;
 use tomori_server::kept::SpaceStore;
 use tomori_server::test_support::{TestClient, TestServer, eventually};
 
-const TOKEN: &str = "ghp_FAKETOKENFORTESTS0123456789";
+mod support;
+use support::TOKEN;
 
 /// Every log record, so that the test can check the token is never logged.
 struct Recorder(Mutex<Vec<String>>);
