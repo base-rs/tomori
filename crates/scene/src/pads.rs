@@ -216,7 +216,7 @@ fn aimed(target: &Target, ray: &Ray) -> Option<f32> {
         .then(|| (-b - (b * b - a * c).sqrt()) / a)
         .filter(|distance| *distance >= 0.0 && (bottom..=top).contains(&ray.at(*distance).y));
     let onto = (ray.origin.y > top && ray.direction.y < 0.0)
-        .then(|| (top - ray.origin.y) / ray.direction.y)
+        .then_some((top - ray.origin.y) / ray.direction.y)
         .filter(|distance| target.over(ray.at(*distance)));
     side.or(onto)
 }
