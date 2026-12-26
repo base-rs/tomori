@@ -1946,7 +1946,7 @@ fn a_chart_s_update_is_patched_as_that_panel_alone() {
 /// A pressure chart of 15 minutes at 5 seconds, 181 points, `polls` polls in: each poll moves its points along one.
 fn window(polls: usize) -> Chart {
     let values = (polls..polls + 181)
-        .map(|at| (at % 37 != 0).then(|| 0.5 + (at % 17) as f32 / 20.0))
+        .map(|at| (at % 37 != 0).then_some(0.5 + (at % 17) as f32 / 20.0))
         .collect();
     Chart::new(181)
         .with_labels(vec![

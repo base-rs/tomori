@@ -1087,13 +1087,26 @@ mod tests {
         assert_eq!(jump.sample(1.0), Vec4::X);
     }
 
+    // `Material::with_emissive` and `Texture::new` are called here, not only by the renderers: this crate's test binary
+    // also links the library itself, through `tomori-scene`, with empty coverage records for both, and coverage can take
+    // those in place of the renderers' counts.
+    #[test]
+    fn a_material_built_in_code_gives_off_only_the_light_it_is_given() {
+        let glass = Material::new("glass", Vec4::ONE);
+        assert_eq!(glass.emissive, Vec3::ZERO);
+        let lit = glass.with_emissive(Vec3::new(1.0, 0.85, 0.6));
+        assert_eq!(lit.emissive, Vec3::new(1.0, 0.85, 0.6));
+        assert_eq!(
+            (lit.name.as_deref(), lit.base_color, lit.texture, lit.masked),
+            (Some("glass"), Vec4::ONE, None, false)
+        );
+    }
+
     #[test]
     fn a_texture_is_shown_without_its_pixels() {
-        let texture = Texture {
-            width: 1,
-            height: 1,
-            pixels: vec![0; 4],
-        };
+        // Built with `Texture::new`, for the reason above.
+        let texture = Texture::new(1, 1, vec![0; 4]);
+        assert_eq!(texture.pixels.len(), 4);
         assert_eq!(
             format!("{texture:?}"),
             "Texture { width: 1, height: 1, .. }"
