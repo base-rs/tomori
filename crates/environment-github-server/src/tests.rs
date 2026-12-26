@@ -116,7 +116,7 @@ fn a_token_is_found_without_ever_being_shown() {
     // Only visible ASCII is a token, so that it is always a valid field value.
     assert_eq!(Token::new("one\ntwo"), None);
     assert_eq!(Token::new("tök"), None);
-    // The variable wins, and the command is not run. Running commands is tested in `tests/github_token.rs`, a process
+    // The variable wins, and the command is not run. Running commands is tested in `tests/token.rs`, a process
     // of its own, since a child started here would hold the other tests' locked state directories open.
     let mut never = Command::new("/nonexistent/gh");
     assert_eq!(Token::find(Some(TOKEN.into()), &mut never).unwrap(), token);

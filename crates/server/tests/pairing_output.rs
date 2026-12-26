@@ -11,42 +11,12 @@ use tomori_security::pairing::{ChosenName, Nonce, code, display};
 use tomori_server::test_support::{TestClient, TestServer, eventually};
 use tomori_server::{PairingEvent, PairingView};
 
-pub mod pairing_support;
-use pairing_support::{failed, fingerprint, reveal};
+#[path = "support/mod.rs"]
+pub mod shared;
 
-/// Every log record of this test process, at every level, with its level and target.
-struct Recorder(Mutex<Vec<String>>);
-
-impl log::Log for Recorder {
-    fn enabled(&self, _: &log::Metadata<'_>) -> bool {
-        true
-    }
-
-    fn log(&self, record: &log::Record<'_>) {
-        self.0.lock().unwrap().push(format!(
-            "{} {}: {}",
-            record.level(),
-            record.target(),
-            record.args()
-        ));
-    }
-
-    fn flush(&self) {}
-}
-
-static LOG: Recorder = Recorder(Mutex::new(Vec::new()));
-
-/// Everything logged so far, recording at every level from the first call on.
-fn logged() -> Vec<String> {
-    static RECORDING: std::sync::Once = std::sync::Once::new();
-    RECORDING.call_once(|| {
-        log::set_logger(&LOG).expect("only this recorder logs here");
-        log::set_max_level(log::LevelFilter::Trace);
-    });
-    log::Log::flush(&LOG);
-    assert!(log::Log::enabled(&LOG, &log::Metadata::builder().build()));
-    LOG.0.lock().unwrap().clone()
-}
+// Each record after its level and target, as `INFO tomori_server::hub: text`.
+use crate::shared::logged_with_targets as logged;
+use crate::shared::pairing::{failed, fingerprint, reveal, wrong};
 
 /// A server that pairs, configured by `configure`, with its pairing handle and what its console is told.
 fn pairing_server(
@@ -115,11 +85,6 @@ fn assert_never_written(lines: &[String], secrets: &[Secrets]) {
             assert!(!line.contains(&secrets.server), "{line}");
         }
     }
-}
-
-/// Another six digits than `code`.
-fn wrong(code: &str) -> &'static str {
-    if code == "000000" { "000001" } else { "000000" }
 }
 
 #[test]

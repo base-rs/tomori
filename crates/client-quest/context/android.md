@@ -58,7 +58,7 @@ Keep the rest as Tomori's: the OpenXR and Oculus features, permissions and queri
 - **Version:** `cargo-apk` sets `versionName` and `versionCode` from the package's version.
 - **Intent extras and log tag:** these belong to the framework, not the app, so they are the same for every build: `tomori.server`, `tomori.name`, `tomori.token`, `tomori.msaa`, `tomori.foveation`, `tomori.tier`, `tomori.panel_lod` and `tomori.echo_test`, and the logcat tag `tomori`.
 
-`tomori_render::LICENSE_NOTICES` lists each licence notice by its path beneath `assets/`, `controllers/LICENSE.md`, `licenses/basisu-LICENSE.txt` and `licenses/fonts-LICENSE.txt`, with its text, so that a test of the build's own fails once its copies drift from the `tomori-render` it builds with. The simplest is below; the example's [`tests/assets.rs`](https://github.com/base-rs/tomori/blob/main/examples/headset/tests/assets.rs) also reports a file in `licenses` that is no notice, and tests that its check fails for copies that drift, since its own assets are links that cannot:
+`tomori_render::LICENSE_NOTICES` lists each licence notice by its path beneath `assets/`, `controllers/LICENSE.md`, `licenses/basisu-LICENSE.txt` and `licenses/fonts-LICENSE.txt`, with its text, so that a test of the build's own fails once its copies drift from the `tomori-render` it builds with. The simplest is below; the example's [`tests/headset/assets.rs`](https://github.com/base-rs/tomori/blob/main/examples/headset/tests/headset/assets.rs) also reports a file in `licenses` that is no notice, and tests that its check fails for copies that drift, since its own assets are links that cannot:
 
 ```rust
 #[test]

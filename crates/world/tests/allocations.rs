@@ -5,7 +5,7 @@
 //! painting its parts, changing a material and reducing it to what its tier samples, culling and lighting each instance
 //! by its material allocate nothing, so that the indirection costs the headset's frame no time in
 //! the allocator. Counted on the test's thread only, as the world uses no other, so that what the test harness
-//! allocates on its own threads meanwhile is not.
+//! allocates on its own threads meanwhile is not, with an allocator of its own, in a binary of its own.
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 
