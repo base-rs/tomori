@@ -218,8 +218,13 @@ jobs:
           echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$ANDROID_NDK_VERSION" >> "$GITHUB_ENV"
       - name: Install cargo-apk
         run: cargo install cargo-apk --version 0.10.0 --locked
+      # Maven Central's Cloudflare answers runners' shared IPs with HTTP 429 at times, so the OpenXR loader that scripts/fetch-loader.sh puts in android/libs is kept between runs.
+      - uses: actions/cache@v6
+        with:
+          path: android/libs
+          key: openxr-loader-${{ hashFiles('scripts/fetch-loader.sh') }}
       - name: Build the headset application
-        # Fetches the Khronos OpenXR loader, checked against its published SHA-256, and packages it.
+        # Fetches the Khronos OpenXR loader unless the cache above holds it, checking it against its published SHA-256, and packages it.
         run: bash scripts/android.sh build
       # A debug build is signed with the local debug key, and is debuggable, which android:apk:verify must refuse even with the debug key's certificate pinned.
       - name: Check that the debug build fails the release check
@@ -257,7 +262,7 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  # The headset application's release APK, made as release-artifacts.yml makes it for a release, by scripts/release-artifacts/build, sign and verify, but signed with a throwaway key made and pinned here as design/android-release.md's setup makes the release key: the release key is only in the android-release environment, which pull requests cannot use. The scripts install their own tools, as on the release's runners. It catches release-only failures before a release, checks that what is not a release's APK fails, and uploads nothing.
+  # The headset application's release APK, made as release-artifacts.yml makes it for a release, by scripts/release-artifacts/build, sign and verify, but signed with a throwaway key made and pinned here as design/android-release.md's setup makes the release key: the release key is only in the android-release environment, which pull requests cannot use. The scripts install their own tools, as on the release's runners, but the OpenXR loader comes from the cache when it holds it. It catches release-only failures before a release, checks that what is not a release's APK fails, and uploads nothing.
   android-release:
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -275,6 +280,11 @@ jobs:
           cache-save-if: ${{ github.ref == 'refs/heads/main' }}
           # Start new caches: older ones hold `cargo-bake` installed from `bake`, which blocks installing it from `cargo-bake`.
           cache-shared-key: android-release-cargo-bake-v1
+      # Maven Central's Cloudflare answers runners' shared IPs with HTTP 429 at times, so the OpenXR loader that scripts/fetch-loader.sh puts in android/libs is kept between runs.
+      - uses: actions/cache@v6
+        with:
+          path: android/libs
+          key: openxr-loader-${{ hashFiles('scripts/fetch-loader.sh') }}
       - name: Build the APK, unsigned
         run: |
           export RELEASE_ARTIFACTS="$RUNNER_TEMP/release-artifacts"
