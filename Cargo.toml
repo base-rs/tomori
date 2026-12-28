@@ -11,9 +11,6 @@ repository = "https://github.com/base-rs/tomori"
 # The oldest Rust that builds the workspace with its locked dependencies: loqui-g2p, which phonemizes English for Kokoro, needs 1.92, and wgpu-hal depends on ordered-float 5.5, which needs 1.90. The source itself needs 1.88, for let chains and `slice::as_chunks`. CI builds and tests with this version.
 rust-version = "1.92"
 
-[workspace.metadata.bake.release]
-reviewers = ["ioquatix"]
-
 # The headset application that a release attaches to its GitHub Release, which `cargo bake android:apk:build`, `sign` and `verify` build, sign and check: its package, whose `[package.metadata.android]` names its application ID and APK; the file holding its release certificate's SHA-256 digest; and the SDK build tools they use. See design/android-release.md.
 [workspace.metadata.bake.android.apk]
 package = "tomori-client-quest"
